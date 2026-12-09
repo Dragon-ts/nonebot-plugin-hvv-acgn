@@ -1,0 +1,92 @@
+import asyncio
+from itertools import count
+from unittest.mock import Mock
+
+import nonebot
+import pytest
+from nonebot.adapters.onebot.v11 import Adapter, Bot, GroupMessageEvent, Message
+from nonebot.message import handle_event
+
+import nonebot_plugin_hvv_acgn as plugin
+
+
+class CaptureBot(Bot):
+    def __init__(self) -> None:
+        adapter = Mock(spec=Adapter)
+        adapter.get_name.return_value = "OneBot V11"
+        super().__init__(adapter, "11001")
+        self.sent: list[str] = []
+        self._message_ids = count(1)
+
+    async def send(self, event, message, **kwargs):
+        self.sent.append(Message(message).extract_plain_text())
+
+    async def say(self, text: str, *, user: int = 1234, group: int = 1008) -> str:
+        before = len(self.sent)
+        msg = Message(text)
+        await handle_event(self, GroupMessageEvent(
+            time=1, self_id=int(self.self_id), post_type="message", sub_type="normal",
+            user_id=user, message_type="group", message_id=next(self._message_ids), message=msg,
+            original_message=msg.copy(), raw_message=text, font=0, sender={"user_id": user},
+            group_id=group,
+        ))
+        assert len(self.sent) == before + 1
+        return self.sent[-1]
+
+
+@pytest.fixture
+def configure(tmp_path, monkeypatch):
+    def apply(cards_path):
+        config = nonebot.get_driver().config
+        monkeypatch.setattr(config, "hvv_acgn_cards_path", cards_path, raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_db_path", tmp_path / "bot.sqlite3", raising=False)
+        monkeypatch.setattr(plugin, "_game", None)
+    return apply
+
+
+def test_onebot_commands_with_real_matchers(cards_path, configure):
+    configure(cards_path)
+
+    async def run():
+        bot = CaptureBot()
+        assert "/领包" in await bot.say("/四万分之一")
+        assert "没有基础包" in await bot.say("/开包")
+        assert "领取了 10 个" in await bot.say("/领包")
+        assert "今天已经领过" in await bot.say("/四万领包", group=1009)
+        assert "未收录" in await bot.say("/查卡 初音ミク")
+        assert "[N]" in await bot.say("/开包")
+        assert "收录 1 种 / 当前卡池 7 种" in await bot.say("/图鉴 2", group=1009)
+        assert "图鉴还空着" in await bot.say("/图鉴", user=5678)
+        assert "页码是正整数" in await bot.say("/图鉴 0")
+        assert "用法" in await bot.say("/查卡")
+        assert "没有找到" in await bot.say("/查卡 #999999")
+
+    asyncio.run(run())
+
+
+def test_default_database_uses_localstore(cards_path, tmp_path, monkeypatch):
+    monkeypatch.setattr(plugin.localstore, "BASE_DATA_DIR", tmp_path)
+    game = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path))
+    assert game.store.path == tmp_path / "nonebot_plugin_hvv_acgn" / "game.sqlite3"
+    assert game.store.path.is_file()
+
+
+def test_missing_pool_explains_config(tmp_path, configure):
+    configure(tmp_path / "missing.json")
+
+    async def run():
+        bot = CaptureBot()
+        assert "HVV_ACGN_CARDS_PATH" in await bot.say("/领包")
+
+    asyncio.run(run())
+
+
+def test_invalid_config_explains_setting(cards_path, configure, monkeypatch):
+    configure(cards_path)
+    monkeypatch.setattr(nonebot.get_driver().config, "hvv_acgn_strict_tiers", "invalid", raising=False)
+
+    async def run():
+        bot = CaptureBot()
+        assert "检查 HVV_ACGN_* 配置" in await bot.say("/领包")
+
+    asyncio.run(run())
