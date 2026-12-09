@@ -7,6 +7,8 @@ import pytest
 from nonebot.adapters.onebot.v11 import Adapter, Bot, GroupMessageEvent, Message
 from nonebot.message import handle_event
 
+from hvv_acgn_catalog import import_catalog
+
 import nonebot_plugin_hvv_acgn as plugin
 
 
@@ -44,8 +46,15 @@ def configure(tmp_path, monkeypatch):
     return apply
 
 
-def test_onebot_commands_with_real_matchers(cards_path, configure):
-    configure(cards_path)
+@pytest.mark.parametrize("use_sqlite", (False, True), ids=("json", "sqlite"))
+def test_onebot_commands_with_real_matchers(cards_path, configure, use_sqlite):
+    if use_sqlite:
+        catalog = cards_path.with_suffix(".sqlite3")
+        import_catalog(cards_path, catalog)
+        cards_path.unlink()
+        configure(catalog)
+    else:
+        configure(cards_path)
 
     async def run():
         bot = CaptureBot()
@@ -69,6 +78,40 @@ def test_default_database_uses_localstore(cards_path, tmp_path, monkeypatch):
     game = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path))
     assert game.store.path == tmp_path / "nonebot_plugin_hvv_acgn" / "game.sqlite3"
     assert game.store.path.is_file()
+
+
+def test_existing_save_survives_pool_format_switch(cards_path, tmp_path):
+    save = tmp_path / "game.sqlite3"
+    player = ("OneBot V11", "1234")
+    before = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path, hvv_acgn_db_path=save))
+    assert before.store.claim(player) == (10, 10)
+    before.store.open_pack(player, before.pool.draw_basic)
+    expected = plugin._binder_text(before, player, 1)
+
+    catalog = cards_path.with_suffix(".sqlite3")
+    import_catalog(cards_path, catalog)
+    original = catalog.read_bytes()
+    after = plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog, hvv_acgn_db_path=save))
+    assert after.store.collection_page(player, 1).packs == 9
+    assert plugin._binder_text(after, player, 1) == expected
+    assert catalog.read_bytes() == original
+
+
+@pytest.mark.parametrize("hardlink", (False, True))
+def test_cannot_point_save_at_catalog(cards_path, hardlink):
+    catalog = cards_path.with_suffix(".sqlite3")
+    import_catalog(cards_path, catalog)
+    save = catalog
+    if hardlink:
+        save = catalog.with_name("game.sqlite3")
+        try:
+            save.hardlink_to(catalog)
+        except (NotImplementedError, OSError):
+            pytest.skip("hard links are unavailable on this filesystem")
+    before = catalog.read_bytes()
+    with pytest.raises(plugin._PoolUnavailable, match="不能使用同一个文件"):
+        plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog, hvv_acgn_db_path=save))
+    assert catalog.read_bytes() == before
 
 
 def test_missing_pool_explains_config(tmp_path, configure):

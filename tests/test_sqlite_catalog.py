@@ -1,0 +1,91 @@
+import json
+import sqlite3
+from pathlib import PureWindowsPath
+from random import Random
+
+import pytest
+
+from hvv_acgn_catalog import CardPool, PoolFormatError, SQLiteCardPool, import_catalog, load_catalog
+from hvv_acgn_catalog.sqlite_catalog import _read_only_uri
+
+
+def test_read_only_uri_encodes_unc_as_a_path():
+    path = PureWindowsPath("//server/share/cards #1.sqlite3")
+    assert _read_only_uri(path) == "file:////server/share/cards%20%231.sqlite3?mode=ro"
+
+
+def _write_fixture(path, document, *, encoding="utf-8"):
+    path.write_text(json.dumps(document), encoding=encoding)
+
+
+@pytest.mark.parametrize("strict", (True, False))
+def test_sqlite_strict_and_source_draws_match_json(card_document, tmp_path, strict):
+    # ID order is deliberately not the popularity order.
+    card_document["cards"]["id"].reverse()
+    source, target = tmp_path / "cards.json", tmp_path / "catalog #1.sqlite3"
+    _write_fixture(source, card_document)
+    assert import_catalog(source, target) == 7
+    memory = CardPool.load(source, strict_tiers=strict)
+    sqlite = load_catalog(target, strict_tiers=strict)
+    assert isinstance(sqlite, SQLiteCardPool)
+    assert len(sqlite) == len(memory)
+    assert [sqlite.get(card.id) for card in memory] == list(memory)
+    assert sqlite.get(999) is None
+    assert sqlite.draw_basic(True, rng=Random(8)) == memory.draw_basic(True, rng=Random(8))
+    memory_rng, sqlite_rng = Random(42), Random(42)
+    assert [sqlite.draw_basic(rng=sqlite_rng) for _ in range(100)] == [
+        memory.draw_basic(rng=memory_rng) for _ in range(100)
+    ]
+
+
+def test_sqlite_normalized_search_matches_json_order(card_document, tmp_path):
+    card_document["works"][0][1] = "86 · Straße · 作品"
+    card_document["cards"]["name"][2] = "Straße"
+    card_document["cards"]["name"][3] = "%_ test"
+    card_document["cards"]["id"][5] = 2**63 - 1
+    source, target = tmp_path / "cards.json", tmp_path / "cards.sqlite3"
+    _write_fixture(source, card_document)
+    import_catalog(source, target)
+    memory, sqlite = CardPool.load(source), SQLiteCardPool(target)
+    assert [card.id for card in sqlite.find("ＳＴＲＡＳＳＥ")] == [103, 101, 102]
+    for query, limit in [
+        ("ＳＴＲＡＳＳＥ", 1), ("Straße", 5), ("86", 5), ("%_", 5),
+        ("初音ミク", 5), ("作品", 5), ("＃１０７", 5), ("#9223372036854775807", 5),
+        ("#9223372036854775808", 5), ("#0", 5), ("", 5), ("测试动画", 0),
+    ]:
+        assert sqlite.find(query, limit) == memory.find(query, limit)
+
+
+def test_import_reuses_validation_and_never_overwrites(card_document, tmp_path):
+    card_document["cards"]["name"][0] = "初音\n  [CQ:literal]"
+    source, target = tmp_path / "cards.json", tmp_path / "cards.sqlite3"
+    _write_fixture(source, card_document, encoding="utf-8-sig")
+    import_catalog(source, target)
+    original = target.read_bytes()
+    assert SQLiteCardPool(target).get(101).name == "初音 ［CQ:literal]"
+    assert target.read_bytes() == original
+    with pytest.raises(FileExistsError):
+        import_catalog(source, target)
+    assert target.read_bytes() == original
+
+    card_document["cards"]["id"][0] = True
+    _write_fixture(source, card_document)
+    invalid_target = tmp_path / "invalid.sqlite3"
+    with pytest.raises(PoolFormatError, match="invalid or duplicate card ID"):
+        import_catalog(source, invalid_target)
+    assert not invalid_target.exists()
+
+
+def test_catalog_rejects_missing_and_unrelated_database(tmp_path):
+    path = tmp_path / "game.sqlite3"
+    with pytest.raises(FileNotFoundError):
+        load_catalog(path)
+    assert not path.exists()
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE players (user_id TEXT PRIMARY KEY)")
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(PoolFormatError, match="not a supported SQLite card catalog"):
+        load_catalog(path)

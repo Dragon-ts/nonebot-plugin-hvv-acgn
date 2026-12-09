@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nonebot-plugin-hvv-acgn"
-version = "0.1.0"
+version = "0.2.0"
 description = "四万分之一 ACGN 抽卡游戏的 NoneBot2 文字版"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,7 +25,7 @@ Issues = "https://github.com/Dragon-ts/nonebot-plugin-hvv-acgn/issues"
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
-include = ["nonebot_plugin_hvv_acgn*"]
+include = ["nonebot_plugin_hvv_acgn*", "hvv_acgn_catalog*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

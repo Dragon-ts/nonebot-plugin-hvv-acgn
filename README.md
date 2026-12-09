@@ -33,11 +33,29 @@ Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/BInBilibili/hvv-ACGN10
 
 | `.env` 配置项 | 默认值 | 用途 |
 |---|---|---|
-| `HVV_ACGN_CARDS_PATH` | `data/hvv_acgn/cards.json` | 原版列式卡池 JSON，可用绝对路径 |
+| `HVV_ACGN_CARDS_PATH` | `data/hvv_acgn/cards.json` | 原版列式卡池 JSON，或由下方命令生成的 SQLite 卡池；可用绝对路径 |
 | `HVV_ACGN_DB_PATH` | LocalStore 的插件数据目录下的 `game.sqlite3` | 可覆盖 SQLite 存档位置，例如指向旧版存档 |
 | `HVV_ACGN_STRICT_TIERS` | `true` | 如当前网页版，按人气分配档位但保留各档人数；设 `false` 使用文件原档位 |
 
 相对路径基于机器人进程的工作目录。第一次使用游戏指令时加载卡池、创建存档；更新文件或配置后重启机器人。玩家按「适配器 + 用户 ID」区分，同一 QQ 号可跨群使用；不和网页存档互通。
+
+### 可选：把卡池导入 SQLite
+
+在安装了插件的 Python 环境中运行（输出文件必须不存在）：
+
+```bash
+python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards.sqlite3
+```
+
+修改机器人的 `.env` 并重启：
+
+```dotenv
+HVV_ACGN_CARDS_PATH=data/hvv_acgn/cards.sqlite3
+```
+
+SQLite 卡池按需读取，不必在运行时加载整个 JSON。它和玩家存档 `game.sqlite3` 分开，切换卡池格式不会改动存档，也不需要 PostgreSQL。继续用 JSON 也可以，不用改原配置。
+
+导入只保留本插件使用的角色 ID、中日文名、作品名、原档位和原始顺序，不是完整网页数据的备份。建议另存原 JSON，方便更新卡池。SQLite 的索引也会占空间，文件不一定比 JSON 小。
 
 ## 指令
 

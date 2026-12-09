@@ -28,6 +28,6 @@ GitHub 仓库可以在 **Settings → Environments** 新建 `pypi`，并限制�
 - PyPI 项目名：`nonebot-plugin-hvv-acgn`
 - 插件模块名：`nonebot_plugin_hvv_acgn`
 - 标签：`[{"label": "抽卡", "color": "#ea5252"}]`
-- 配置项：留空。没有卡池时也可以加载插件；使用抽卡指令才需要本地 `cards.json`。
+- 配置项：留空。没有卡池时也可以加载插件；使用抽卡指令才需要本地 `cards.json` 或由它导入的 SQLite 卡池。
 
 商店表单会跳转到 [NoneBot 仓库的发布 Issue](https://github.com/nonebot/nonebot2/issues/new?template=plugin_publish.yml)，最终提交后等待 NoneFlow 检查和维护者审核。PyPI 上传成功不会自动上架商店。

@@ -13,13 +13,15 @@ from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 from pydantic import ValidationError
 
+from hvv_acgn_catalog import CardPool, PoolFormatError, SQLiteCardPool, load_catalog
+
 from .config import Config
-from .pool import CardPool, PoolFormatError
 from .storage import GameStore, Player
 
 require("nonebot_plugin_localstore")
 import nonebot_plugin_localstore as localstore
 
+_POOL_READ_ERROR = "卡池读取失败，请管理员检查 HVV_ACGN_CARDS_PATH 下的卡池文件。"
 _USAGE = """四万分之一 · 指令
 /领包 — 初次领取 10 个基础包，之后每天可领 1 个
 /开包 — 消耗 1 个基础包，抽 1 张卡
@@ -51,7 +53,7 @@ _search = on_command("查卡", aliases={"四万查卡"}, **_OPTIONS)
 
 @dataclass(frozen=True, slots=True)
 class _Game:
-    pool: CardPool
+    pool: CardPool | SQLiteCardPool
     store: GameStore
 
 
@@ -64,13 +66,18 @@ _game_lock = asyncio.Lock()
 
 
 def _load_game(config: Config) -> _Game:
+    cards_path = config.hvv_acgn_cards_path
+    db_path = config.hvv_acgn_db_path or localstore.get_plugin_data_file("game.sqlite3")
     try:
-        pool = CardPool.load(config.hvv_acgn_cards_path, strict_tiers=config.hvv_acgn_strict_tiers)
+        if cards_path.resolve() == db_path.resolve() or (
+            db_path.exists() and cards_path.samefile(db_path)
+        ):
+            raise _PoolUnavailable("卡池和玩家存档不能使用同一个文件。")
+        pool = load_catalog(cards_path, strict_tiers=config.hvv_acgn_strict_tiers)
     except FileNotFoundError as exc:
         raise _PoolUnavailable("找不到卡池，请管理员配置 HVV_ACGN_CARDS_PATH。") from exc
     except (OSError, PoolFormatError) as exc:
-        raise _PoolUnavailable("卡池读取失败，请管理员检查原项目的 cards.json。") from exc
-    db_path = config.hvv_acgn_db_path or localstore.get_plugin_data_file("game.sqlite3")
+        raise _PoolUnavailable(_POOL_READ_ERROR) from exc
     store = GameStore(db_path)
     store.initialize()
     return _Game(pool, store)
@@ -100,6 +107,9 @@ async def _play(bot: Bot, event: Event, action: Callable[[_Game, Player], str]) 
     except _PoolUnavailable as exc:
         logger.warning("四万分之一：{} ({})", exc, exc.__cause__)
         return str(exc)
+    except PoolFormatError:
+        logger.exception("四万分之一：卡池查询失败")
+        return _POOL_READ_ERROR
     except ValidationError as exc:
         logger.warning("四万分之一：配置校验失败 ({})", [error["loc"] for error in exc.errors()])
         return "设置无效，请管理员检查 HVV_ACGN_* 配置。"

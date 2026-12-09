@@ -12,4 +12,6 @@ data/
 *.pem
 *.key
 *.sqlite3*
+*.sqlite
+*.db
 cards.json
