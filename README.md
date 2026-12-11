@@ -89,19 +89,19 @@ python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlit
 
 新库运行时不需要原始 JSON 或 `sr.json`。只想出简版卡图时，无需提供 `sr.json`。
 
-### 可选：启用原型 UR 卡面（源码版本）
+### 可选：启用原型 UR 卡面（0.3.3 起）
 
 这个样式使用最初 Pillow 预览的合成方式，而不是重新绘制边框。它会在 `/开包` 抽到 UR 时发送 544×1360 的无损 PNG；N、R、SR、SSR 不变。先按上一节配置立绘和卡面详情（`sr.json` 或带 `--records` 导入的 SQLite）。
 
-在**机器人根目录**安装当前源码与一次性模板工具，路径按实际克隆位置调整：
+已有原型模板时，直接使用它的 `ur-layout.json` 和 4 张 `ur-*.png`；只需安装上一节的 `[images]` 依赖，不必安装模板工具或浏览器。没有模板时，在**机器人根目录**安装一次性准备工具并生成：
 
 ```bash
-python -m pip install -e './nonebot-plugin-hvv-acgn[images,template]'
+python -m pip install -U 'nonebot-plugin-hvv-acgn[images,template]>=0.3.3'
 python -m playwright install chromium
 python -m hvv_acgn_catalog.prepare_ur
 ```
 
-如果已经装了 Chromium、Chrome 或 Edge，可跳过浏览器安装，用 `python -m hvv_acgn_catalog.prepare_ur --browser "浏览器可执行文件路径"`。若公开镜像加载超时，可启动有权使用的本地离线网页版，再加 `--site http://127.0.0.1:8787/`（端口按实际修改）。工具使用隔离的临时浏览器会话，不读取或改动日常浏览器存档；只把 4 张空白层和布局保存到本地，不保存角色立绘或字体。已有原型模板时，直接用它的 `ur-layout.json` 和 4 张 `ur-*.png` 即可，不必运行 Playwright。
+如果已经装了 Chromium、Chrome 或 Edge，可跳过浏览器安装，用 `python -m hvv_acgn_catalog.prepare_ur --browser "浏览器可执行文件路径"`。若公开镜像加载超时，可启动有权使用的本地离线网页版，再加 `--site http://127.0.0.1:8787/`（端口按实际修改）。工具使用隔离的临时浏览器会话，不读取或改动日常浏览器存档；只把 4 张空白层和布局保存到本地，不保存角色立绘或字体。
 
 在机器人的 `.env` 加上下面一行并重启。若用 `--output` 另选目录，这里也要填相同目录：
 
