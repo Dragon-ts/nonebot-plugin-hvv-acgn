@@ -62,7 +62,7 @@ SQLite 卡池按需读取，不必在运行时加载整个 JSON。它和玩家�
 
 ### 可选：开启 `/开包` 卡图
 
-在机器人使用的 Python 环境中安装图片依赖，然后把已有、可使用的本地素材路径写入机器人的 `.env` 并重启：
+在机器人使用的 Python 环境中安装图片依赖，然后把可使用的立绘目录（已有目录或由下方脚本准备）写入机器人的 `.env` 并重启：
 
 ```bash
 python -m pip install -U 'nonebot-plugin-hvv-acgn[images]'
@@ -76,7 +76,7 @@ HVV_ACGN_RECORDS_PATH=D:/hvv-ACGN100b/data/sr.json
 # HVV_ACGN_FONT_PATH=D:/fonts/NotoSansCJK-Regular.ttc
 ```
 
-- 按角色 ID 查找 `assets/cards/<id>.webp`；UR 优先使用可选的 `assets/ur-bgm/<id>.webp`。也可直接把少量 `<id>.webp` 放在配置目录下。不自动联网下载素材。
+- 按角色 ID 查找 `assets/cards/<id>.webp`；UR 优先使用可选的 `assets/ur-bgm/<id>.webp`。也可直接把少量 `<id>.webp` 放在配置目录下。机器人运行时不联网取图。
 - 需要中日韩字体。Windows 可使用微软雅黑；Debian/Ubuntu 可安装 `fonts-noto-cjk`。若缺立绘、字体或 Pillow，或卡图生成出错，仍会发文字，抽中的卡照常计入图鉴。
 - Pillow 在成功抽到卡后绘制 N/R/SR/SSR/UR 卡图，不批量预渲染。最多缓存 256 张 JPEG（LocalStore 的插件缓存目录下 `card-images`），可删除缓存再生成。原始立绘和存档不在该缓存中。
 
@@ -87,6 +87,21 @@ python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlit
 ```
 
 新库运行时不需要原始 JSON 或 `sr.json`。只想出简版卡图时，无需提供 `sr.json`。
+
+### 可选：用脚本准备本地立绘
+
+`0.3.1` 起可以单独执行下载脚本，无需启动 NoneBot 或安装 Pillow。只下载你有权使用的立绘：上游注明素材仅供本地个人研究，不可二次分发；未经授权请勿在公开群里发送这些素材。脚本只保存到本地，不上传或随插件分发图片。
+
+```bash
+# 按角色 ID 下载；--ur-bgm 也尝试下载这些 ID 的 UR 备用立绘
+python -m hvv_acgn_catalog.download_art --ur-bgm 10452 273
+# 或从本地 JSON/SQLite 卡池按人气选取 10 张 UR
+python -m hvv_acgn_catalog.download_art --catalog data/hvv_acgn/cards.sqlite3 --tier UR --limit 10 --ur-bgm
+```
+
+- 默认保存到 `data/hvv_acgn/assets/`，可用 `--output` 修改。然后在机器人 `.env` 设置 `HVV_ACGN_ART_DIR=data/hvv_acgn/assets`（或填写自定义目录），并重启机器人。
+- `--catalog` 默认最多选 20 张，`--limit` 调整上限。默认按严格档位筛选；如果机器人设置了 `HVV_ACGN_STRICT_TIERS=false`，脚本也加上 `--source-tiers`。
+- 只从[离线镜像的公开页面](https://binbilibili.github.io/hvv-ACGN100b/)逐张下载。已有文件不覆盖；中断或遇到限流、网络错误后，重新运行同一条命令会跳过已下载的文件。缺少 UR 备用图不影响使用普通立绘。
 
 ## 指令
 

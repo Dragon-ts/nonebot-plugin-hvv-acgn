@@ -30,6 +30,7 @@ def test_sqlite_strict_and_source_draws_match_json(card_document, tmp_path, stri
     sqlite = load_catalog(target, strict_tiers=strict)
     assert isinstance(sqlite, SQLiteCardPool)
     assert len(sqlite) == len(memory)
+    assert list(sqlite) == list(memory)
     assert [sqlite.get(card.id) for card in memory] == list(memory)
     assert sqlite.get(999) is None
     assert sqlite.draw_basic(True, rng=Random(8)) == memory.draw_basic(True, rng=Random(8))

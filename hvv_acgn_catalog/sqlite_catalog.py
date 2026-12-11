@@ -188,6 +188,11 @@ class SQLiteCardPool:
     def __len__(self) -> int:
         return self._cutoffs[-1]
 
+    def __iter__(self) -> Iterator[Card]:
+        with self._connect() as conn:
+            for row in conn.execute(f"{_SELECT} ORDER BY c.pos"):
+                yield self._card(row)
+
     def _card(self, row: tuple[int, str, str, str, int, int]) -> Card:
         card_id, name, ja, work, tier, pos = row
         if self._strict:
