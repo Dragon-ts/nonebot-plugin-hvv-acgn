@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      attestations:
+        description: "Generate optional Sigstore attestations (disable only during an outage)"
+        type: boolean
+        required: true
+        default: true
 
 permissions:
   contents: read
@@ -42,3 +48,5 @@ jobs:
           name: python-dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: ${{ inputs.attestations && 'true' || 'false' }}
