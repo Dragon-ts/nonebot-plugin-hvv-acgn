@@ -8,6 +8,7 @@ import stat
 import struct
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -17,12 +18,13 @@ from nonebot import logger
 
 from hvv_acgn_catalog import Card
 from hvv_acgn_catalog.profile import CardProfile
+from hvv_acgn_catalog.summaries import LocalSummaries
 from hvv_acgn_catalog.ur_layout import SIZE as _UR_SIZE
 
 if TYPE_CHECKING:
     from .render_ur import URTemplate
 
-_LAYOUT_VERSION = "hvv-0.3.0-1"
+_LAYOUT_VERSION = "hvv-0.3.4-1"
 _MAX_ART_BYTES = 32 * 1024 * 1024
 _MAX_IMAGE_BYTES = 2 * 1024 * 1024
 _MAX_PNG_BYTES = 3 * 1024 * 1024
@@ -89,13 +91,15 @@ def _file_stamp(path: Path) -> tuple[str, int, int]:
 
 class CardImages:
     def __init__(self, art_dir: Path, fonts: tuple[Path, Path], cache_dir: Path | None, raster: Raster,
-                 *, ur_template: URTemplate | None = None, ur_unavailable: bool = False) -> None:
+                 *, ur_template: URTemplate | None = None, ur_unavailable: bool = False,
+                 summaries: LocalSummaries | None = None) -> None:
         self.art_dir = art_dir
         self.fonts = fonts
         self.cache_dir = cache_dir
         self._raster = raster
         self._ur_template = ur_template
         self._ur_unavailable = ur_unavailable
+        self._summaries = summaries
         self._lock = threading.Lock()
 
     def render(self, card: Card, lookup: Callable[[Card], CardProfile]) -> bytes | None:
@@ -117,6 +121,9 @@ class CardImages:
                 continue
             if profile is None:
                 profile = lookup(card)
+                if self._summaries is not None and not (profile.wish.strip() or profile.summary):
+                    if summary := self._summaries.get(card.id):
+                        profile = replace(profile, summary=summary)
             try:
                 return self._render_cached(card, profile, image)
             except (OSError, ValueError) as exc:
@@ -185,7 +192,7 @@ class CardImages:
 
 
 def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path | None,
-                         *, ur_template_dir: Path | None = None) -> CardImages | None:
+                         *, ur_template_dir: Path | None = None, summary_dir: Path | None = None) -> CardImages | None:
     try:
         # Import only on opt-in; text deployments do not need Pillow or a CJK font.
         from .render_card import render_card, resolve_fonts
@@ -206,4 +213,5 @@ def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path 
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             logger.warning("四万分之一：UR 原型模板不可用，将仅发送 UR 文字 ({})", exc)
     return CardImages(resolved, fonts, cache_dir, render_card, ur_template=template,
-                      ur_unavailable=ur_template_dir is not None and template is None)
+                      ur_unavailable=ur_template_dir is not None and template is None,
+                      summaries=LocalSummaries(summary_dir) if summary_dir is not None else None)

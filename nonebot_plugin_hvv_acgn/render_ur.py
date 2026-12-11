@@ -15,7 +15,7 @@ from hvv_acgn_catalog import Card
 from hvv_acgn_catalog.profile import CardProfile
 from hvv_acgn_catalog.ur_layout import LAYERS, RUNS, SIZE, parse_layout
 
-from .render_card import _AXES, _MAX_ART_PIXELS, _MAX_ART_SIDE, _label, _number, _readings, _talents
+from .render_card import _AXES, _MAX_ART_PIXELS, _MAX_ART_SIDE, _card_note, _label, _number, _readings, _talents
 
 S = 2  # Supersampling above the 2× browser export.
 _PALETTE = {"N": "#d362a1", "R": "#5082d3", "SR": "#8c54d2", "SSR": "#b88624", "UR": "#e84983"}
@@ -112,16 +112,18 @@ def _model(card: Card, profile: CardProfile) -> dict:
     rank, position, count = (_number(value, 1, 2**63 - 1)
                              for value in (profile.rank, profile.work_rank, profile.work_count))
     score = _number(profile.score, 0, 100)
-    wish = _label(profile.wish, 400)
+    note_title, note = _card_note(profile)
+    if note_title == "愿望":
+        note = f"「{note}」"
     talents = _talents(profile)[:3]
     return {
         "serial": [[f"NO. {card.id:06d}"]], "grade": [["UR"]], "name": [[name or f"#{card.id}"]],
-        "score": [[str(score) if score is not None else ""]], "origin": [[first, details]],
+        "score": [[str(score) if score is not None else "—"]], "origin": [[first, details]],
         "rankTitles": [["人气排名"], ["作品内排名"], ["登场年份"]],
         "rankValues": [["第", f"{rank:,}", "名"] if rank else ["", "—", ""],
                        [f"{position:,}", f" / {count:,}" if count else ""] if position else ["—", ""],
                        [str(year), "年"] if year else ["未详", ""]],
-        "wishTitle": [["愿望"]], "wish": [[f"「{wish}」" if wish else "—"]],
+        "wishTitle": [[note_title]], "wish": [[note]],
         "chartTitles": [[title] for title in _AXES], "tagsTitle": [["天赋"]],
         "tagGrades": [[tier] for _, tier in talents], "tagNames": [[name] for name, _ in talents],
     }
@@ -179,6 +181,31 @@ def _chart(canvas: Image.Image, layout: dict, values: list[tuple[int, str]]) -> 
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=tuple(shade) if shade else _PALETTE[tier],
                      outline=tuple(shape["dot"]), width=max(1, round(zoom * S)))
     canvas.alpha_composite(readings)
+
+
+def _clear_unused_tags(base: Image.Image, layout: dict, visible: int) -> None:
+    # The exported base contains three baked chip backgrounds. Restore the paper
+    # from the clean rails on either side when a character has fewer talents.
+    desc = layout["text"]
+    if visible >= len(desc["tagNames"]):
+        return
+    x, _, width, _ = layout["wishBox"]
+    left, right = max(1, math.floor(x) - 8), min(base.width - 1, math.ceil(x + width) + 8)
+    middle = (left + right) // 2
+    if not left < middle < right:
+        return
+    ramp = Image.linear_gradient("L").transpose(Image.Transpose.ROTATE_90)
+    for (name,), (grade,) in zip(desc["tagNames"][visible:], desc["tagGrades"][visible:]):
+        y, size = name["baseline"], name["size"]
+        top = max(0, math.floor(y - 1.4 * size))
+        bottom = min(base.height - 24, math.ceil(y + 1.06 * size))
+        if bottom <= top:
+            continue
+        span = (right - left, bottom - top)
+        paper = Image.composite(base.crop((right, top, right + 1, bottom)).resize(span),
+                                base.crop((left - 1, top, left, bottom)).resize(span), ramp.resize(span))
+        start, end = (left, middle) if grade["x"] < middle else (middle, right)
+        base.paste(paper.crop((start - left, 0, end - left, span[1])), (start, top))
 
 
 class URTemplate:
@@ -243,6 +270,7 @@ class URTemplate:
             raise ValueError("artwork exceeds the UR template pixel limit") from exc
         base.alpha_composite(self.overlay)
         desc, model = layout["text"], _model(card, profile)
+        _clear_unused_tags(base, layout, len(model["tagNames"]))
         canvas = Image.new("RGBA", (base.width * S, base.height * S))
         values = _readings(profile)
         if values:
@@ -276,6 +304,9 @@ class URTemplate:
                     elif key == "tagNames":
                         value, size = text.shrink(value, spec, max(spec["boxWidth"], 130), .85)
                     text.put(draw, value, spec, size=size, y=y)
+        if not model["tagNames"]:
+            label = desc["tagsTitle"][0][0]
+            text.put(draw, "无", label, y=min(label["baseline"] + 30, base.height - 24))
         if score := model["score"][0][0]:
             mask = Image.new("RGBA", canvas.size)
             text.put(ImageDraw.Draw(mask), score, desc["score"][0][0], color="white")

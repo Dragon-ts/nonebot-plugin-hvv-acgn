@@ -4,7 +4,7 @@ import sqlite3
 from bisect import bisect_left
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from itertools import accumulate, repeat
+from itertools import accumulate
 from pathlib import Path, PurePath
 from random import Random
 
@@ -100,12 +100,10 @@ def import_catalog(source: Path, destination: Path, *, records_path: Path | None
     columns = doc["cards"]
     work_titles = {index: card.work for index, card in zip(columns["work"], pool)}
     records = load_records(records_path) if records_path is not None else None
-    raw_scores, strict_scores = repeat(None), repeat(None)
-    if records is not None:
-        totals = attribute_sums(columns["id"], records)
-        tiers = columns["tier"]
-        raw_scores = banded_scores(tiers, totals)
-        strict_scores = banded_scores(_strict_membership(tiers), totals)
+    totals = attribute_sums(columns["id"], records or {})
+    tiers = columns["tier"]
+    raw_scores = banded_scores(tiers, totals)
+    strict_scores = banded_scores(_strict_membership(tiers), totals)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation closes the race between the existence check and the import.
     with destination.open("xb"):

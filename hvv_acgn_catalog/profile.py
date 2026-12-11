@@ -42,6 +42,7 @@ class CardProfile:
     wish: str = ""
     radar: tuple[RadarValue, ...] = ()
     talents: tuple[Talent, ...] = ()
+    summary: str = ""
 
 
 @dataclass(frozen=True, slots=True)

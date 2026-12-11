@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import json
 import sys
 from itertools import count
 from unittest.mock import Mock
@@ -46,7 +47,7 @@ class CaptureBot(Bot):
 
 @pytest.fixture
 def configure(tmp_path, monkeypatch):
-    def apply(cards_path, *, art_dir=None, font_path=None, records_path=None, ur_template_dir=None):
+    def apply(cards_path, *, art_dir=None, font_path=None, records_path=None, ur_template_dir=None, summary_dir=None):
         config = nonebot.get_driver().config
         monkeypatch.setattr(config, "hvv_acgn_cards_path", cards_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_db_path", tmp_path / "bot.sqlite3", raising=False)
@@ -54,6 +55,7 @@ def configure(tmp_path, monkeypatch):
         monkeypatch.setattr(config, "hvv_acgn_font_path", font_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_records_path", records_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_ur_template_dir", ur_template_dir, raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_summary_dir", summary_dir, raising=False)
         monkeypatch.setattr(plugin.localstore, "BASE_CACHE_DIR", tmp_path / "cache")
         monkeypatch.setattr(plugin, "_game", None)
     return apply
@@ -151,26 +153,45 @@ def test_invalid_config_explains_setting(cards_path, configure, monkeypatch):
 @pytest.mark.parametrize("use_sqlite,reject_images", [(False, False), (True, False), (True, True)],
                          ids=("json", "sqlite", "adapter-rejects-image"))
 def test_open_sends_real_onebot_image_and_commits(
-    cards_path, configure, tmp_path, local_font, use_sqlite, reject_images,
+    cards_path, configure, tmp_path, local_font, use_sqlite, reject_images, monkeypatch,
 ):
     image = pytest.importorskip("PIL.Image")
+    from nonebot_plugin_hvv_acgn import render_card as renderer
+
     art = tmp_path / "assets" / "cards"
     art.mkdir(parents=True)
+    summary_dir = tmp_path / "summary"
+    summary_dir.mkdir()
+    shards = {}
+    notes = []
+    card_note = renderer._card_note
+
+    def record_note(profile):
+        note = card_note(profile)
+        notes.append(note)
+        return note
+
+    monkeypatch.setattr(renderer, "_card_note", record_note)
     for card in CardPool.load(cards_path):
         image.new("RGB", (84, 120), (80, card.id, 200)).save(art / f"{card.id}.webp")
+        shards.setdefault(card.id % 256, {})[str(card.id)] = "这是本地简介。"
+    for shard, summaries in shards.items():
+        (summary_dir / f"{shard:02x}.json").write_text(json.dumps(summaries), encoding="utf-8")
     catalog = cards_path
     if use_sqlite:
         catalog = cards_path.with_suffix(".sqlite3")
         import_catalog(cards_path, catalog)
         cards_path.unlink()
     # Bad optional records must not disable JSON artwork or change SQLite reading.
-    configure(catalog, art_dir=art.parent, font_path=local_font, records_path=tmp_path / "missing-sr.json")
+    configure(catalog, art_dir=art.parent, font_path=local_font, records_path=tmp_path / "missing-sr.json",
+              summary_dir=summary_dir)
 
     async def run():
         bot = CaptureBot(reject_images=reject_images)
         assert "领取了 10 个" in await bot.say("/领包")
         reply = await bot.say("/开包")
         assert "剩余基础包 9 个" in reply
+        assert notes == [("简介", "这是本地简介。")]
         if reject_images:
             assert "抽到了 [N]" in reply
             assert all(segment.type == "text" for segment in bot.sent[-1])

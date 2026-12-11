@@ -106,3 +106,54 @@ def test_ur_text_comes_from_catalog_not_reference_card():
     assert text["origin"] == [["別名 · " + "一" * 19 + "…", "2001年 · 游戏 · 女"]]
     assert text["rankValues"] == [["第", "1,111", "名"], ["2", " / 10"], ["2001", "年"]]
     assert text["wish"] == [["「愿望内容」"]] and text["tagNames"] == [["测试天赋"]]
+
+
+def test_unused_tags_remove_only_empty_baked_chip_backgrounds():
+    pillow = pytest.importorskip("PIL.Image")
+    draw = pytest.importorskip("PIL.ImageDraw")
+    pytest.importorskip("fontTools")
+    from nonebot_plugin_hvv_acgn.render_ur import _clear_unused_tags
+
+    base = pillow.new("RGBA", SIZE, "white")
+    ink = draw.Draw(base)
+    boxes = ((44, 1229, 268, 1269), (276, 1229, 500, 1269), (44, 1281, 268, 1321))
+    for box in boxes:
+        ink.rounded_rectangle(box, 8, fill="pink")
+    layout = {"wishBox": [44, 810, 456, 64], "text": {
+        "tagNames": [[{"baseline": y, "size": 24}] for y in (1257, 1257, 1309)],
+        "tagGrades": [[{"x": x}] for x in (90, 319, 86)],
+    }}
+    for kept in range(4):
+        picture = base.copy()
+        _clear_unused_tags(picture, layout, kept)
+        for i, (x, y, _, _) in enumerate(boxes):
+            expected = base.getpixel((x + 16, y + 10)) if i < kept else (255, 255, 255, 255)
+            assert picture.getpixel((x + 16, y + 10)) == expected
+    assert base.getpixel((60, 1291)) != (255, 255, 255, 255)
+
+
+def test_ur_template_shows_summary_and_no_talent(tmp_path, local_font, ur_template_dir, monkeypatch):
+    pillow = pytest.importorskip("PIL.Image")
+    pytest.importorskip("fontTools")
+    from nonebot_plugin_hvv_acgn import render_ur as renderer
+
+    model = renderer._model(Card(42, "角色", "", "作品", "UR"), CardProfile())
+    assert model["wishTitle"] == [["简介"]] and model["wish"] == [["暂无资料"]]
+    assert model["score"] == [["—"]]
+    art = tmp_path / "42.webp"
+    pillow.new("RGB", (40, 60), "pink").save(art)
+    template = renderer.URTemplate(ur_template_dir, (local_font, local_font), custom_font=True)
+    words = []
+    put = template.text.put
+
+    def record(draw, value, spec, **kwargs):
+        words.append(value)
+        return put(draw, value, spec, **kwargs)
+
+    monkeypatch.setattr(template.text, "put", record)
+    profile = CardProfile(summary="这是本地简介。")
+    data = template.render(Card(42, "角色", "", "作品", "UR"), profile, art)
+    assert {"简介", "这是本地简介。", "天赋", "无", "—"} <= set(words)
+    with pillow.open(BytesIO(data)) as picture:
+        assert picture.size == SIZE
+        picture.verify()

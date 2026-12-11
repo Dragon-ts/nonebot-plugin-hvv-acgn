@@ -11,3 +11,4 @@ class Config(BaseModel):
     hvv_acgn_font_path: Path | None = None
     hvv_acgn_ur_template_dir: Path | None = None
     hvv_acgn_records_path: Path | None = None
+    hvv_acgn_summary_dir: Path | None = None

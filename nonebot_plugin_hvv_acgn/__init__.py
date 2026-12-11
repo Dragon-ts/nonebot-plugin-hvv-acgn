@@ -87,7 +87,8 @@ def _load_images(config: Config) -> CardImages | None:
     except OSError:
         cache_dir = None
     return create_image_service(config.hvv_acgn_art_dir, config.hvv_acgn_font_path, cache_dir,
-                                ur_template_dir=config.hvv_acgn_ur_template_dir)
+                                ur_template_dir=config.hvv_acgn_ur_template_dir,
+                                summary_dir=config.hvv_acgn_summary_dir)
 
 
 def _load_game(config: Config) -> _Game:

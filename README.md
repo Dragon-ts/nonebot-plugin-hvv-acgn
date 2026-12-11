@@ -59,7 +59,7 @@ HVV_ACGN_CARDS_PATH=data/hvv_acgn/cards.sqlite3
 
 SQLite 卡池按需读取，不必在运行时加载整个 JSON。它和玩家存档 `game.sqlite3` 分开，切换卡池格式不会改动存档，也不需要 PostgreSQL。继续用 JSON 也可以，不用改原配置。
 
-导入只保留插件使用的字段，不是完整网页数据的备份。建议另存原 JSON，方便更新；SQLite 的索引和卡面详情也会占空间，文件不一定比 JSON 小。**0.2.0 导入的 SQLite 卡池仍可直接用**，不改玩家存档；旧库没有详细资料，生成的是简版卡面。
+导入只保留插件使用的字段，不是完整网页数据的备份。建议另存原 JSON，方便更新；SQLite 的索引和卡面详情也会占空间，文件不一定比 JSON 小。**0.2.0 导入的 SQLite 卡池仍可直接用**，不改玩家存档；旧库缺少的卡面字段会显示为未详。需要补齐时，可以用原 JSON 重新导入一个新文件。
 
 ### 可选：开启 `/开包` 卡图
 
@@ -71,8 +71,10 @@ python -m pip install -U 'nonebot-plugin-hvv-acgn[images]'
 
 ```dotenv
 HVV_ACGN_ART_DIR=D:/hvv-ACGN100b/assets
-# 只在使用 JSON 卡池时填下面这项；不填也能生成简版卡图
+# 使用 JSON 卡池时可填；提供原作设定的属性、愿望、天赋和对应评分
 HVV_ACGN_RECORDS_PATH=D:/hvv-ACGN100b/data/sr.json
+# 可选：有权使用的本地简介目录；直接包含 00.json 到 ff.json 分片
+HVV_ACGN_SUMMARY_DIR=D:/hvv-ACGN100b/data/summary
 # 如自动找不到中日韩字体，可手动填写字体路径
 # HVV_ACGN_FONT_PATH=D:/fonts/NotoSansCJK-Regular.ttc
 ```
@@ -81,13 +83,15 @@ HVV_ACGN_RECORDS_PATH=D:/hvv-ACGN100b/data/sr.json
 - 需要中日韩字体。Windows 可使用微软雅黑；Debian/Ubuntu 可安装 `fonts-noto-cjk`。若缺立绘、字体或 Pillow，或卡图生成出错，仍会发文字，抽中的卡照常计入图鉴。
 - Pillow 在成功抽到卡后绘制 N/R/SR/SSR/UR 卡图，不批量预渲染。最多缓存 256 张卡图（LocalStore 的插件缓存目录下 `card-images`），独立绘制样式用 JPEG，UR 原型用无损 PNG。原始立绘、模板和存档不在该缓存中。
 
-SQLite 卡池若想保留愿望、六维、天赋和评分，可另导入一个新文件，并把 `HVV_ACGN_CARDS_PATH` 指向它：
+0.3.4 起，五档均展示评分、排名、六维和天赋栏。有愿望显示愿望，否则按角色 ID 读取本地简介；没找到时标「暂无资料」，无天赋标「无」。简介目录对 JSON 和 SQLite 都生效，可只放需要的分片，不用重新导入卡池。卡图上的长文会按版面截短。
+
+JSON 卡池（已开启卡图）和由 0.3.4 起重新导入的 SQLite 卡池，即使没有 `sr.json` 也能按普通角色属性规则计算六维和评分。没有该文件时，无法还原其中单独设定的属性、愿望或天赋，数值可能与网页不同。要保留原作设定，可用 `--records` 导入一个新 SQLite 文件，再将 `HVV_ACGN_CARDS_PATH` 指向它：
 
 ```bash
 python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlite3 --records path/to/sr.json
 ```
 
-新库运行时不需要原始 JSON 或 `sr.json`。只想出简版卡图时，无需提供 `sr.json`。
+新库运行时不需要原始 JSON 或 `sr.json`。简介分片与卡池独立，只有配置了本地目录才读取，不随插件分发，请只使用有权读取和发送的资料。
 
 ### 可选：启用原型 UR 卡面（0.3.3 起）
 

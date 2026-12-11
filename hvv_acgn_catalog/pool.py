@@ -4,7 +4,7 @@ import json
 from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import accumulate, repeat
+from itertools import accumulate
 from pathlib import Path
 from random import Random, SystemRandom
 from unicodedata import normalize
@@ -154,7 +154,7 @@ class CardPool:
         if with_profiles:
             pool._works = work_information(doc)
             pool._records = records if records is not None else {}
-            scores = repeat(None) if records is None else banded_scores(tiers, attribute_sums(ids, records))
+            scores = banded_scores(tiers, attribute_sums(ids, pool._records))
             pool._locations = {
                 cid: (pos, work_idx, work_rank, gender, score)
                 for pos, (cid, (work_idx, work_rank, gender), score)

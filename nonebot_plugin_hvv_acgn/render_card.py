@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 from dataclasses import dataclass
 from io import BytesIO
@@ -27,7 +28,8 @@ _MAX_ART_SIDE = 16_384
 _MAX_ID = 2**63 - 1
 _MAX_TALENTS = 12
 _AXES = ("战力", "智力", "羁绊", "人气", "幸运", "魅力")
-_RANK_HEIGHT, _WISH_HEIGHT, _RADAR_HEIGHT = 68, 64, 304
+_RANK_HEIGHT, _NOTE_HEIGHT, _RADAR_HEIGHT = 68, 64, 304
+_NOTE_STEP = 22
 _CHIP_HEIGHT, _CHIP_GAP, _CHIP_HEADER = 42, 10, 26
 _GAP = 12
 _INK, _MUTED = "#232748", "#515a78"
@@ -146,19 +148,14 @@ def _talents(profile: CardProfile) -> list[tuple[str, str]]:
 
 
 def _ranks(profile: CardProfile, year: int | None) -> list[tuple[str, str]]:
-    cells = []
     rank = _number(profile.rank, 1, _MAX_ID)
     position = _number(profile.work_rank, 1, _MAX_ID)
     count = _number(profile.work_count, 1, _MAX_ID)
-    if rank is not None:
-        cells.append(("人气排名", f"第{rank}名"))
-    if position is not None:
-        cells.append(("作品内排名", f"{position} / {count}" if count is not None and count >= position else str(position)))
-    elif count is not None:
-        cells.append(("作品人数", str(count)))
-    if year is not None and cells:
-        cells.append(("登场年份", f"{year}年"))
-    return cells
+    work_rank = str(position) if position is not None else "未详"
+    if count is not None and (position is None or count >= position):
+        work_rank += f" / {count}"
+    return [("人气排名", f"第{rank}名" if rank is not None else "未详"),
+            ("作品内排名", work_rank), ("登场年份", f"{year}年" if year is not None else "未详")]
 
 
 def _px(value: float) -> int:
@@ -374,24 +371,21 @@ def _identity(face: _Face, card: Card, tier: str, name: str, ja: str, work: str,
     face.text(_LEFT + 31, 640, tier, 27 if tier != "SSR" else 23, "#50300e" if tier == "SSR" else "#ffffff",
               bold=True, align="center", stroke="#854161" if tier == "UR" else None)
 
-    name_end = _RIGHT
-    if score is not None:
-        value = str(score)
-        font = face.font(38, True)
-        size = _ink_width(value, font)
-        start = _RIGHT - size
-        name_end = start - 22
-        if tier == "UR":
-            left, top, right, bottom = font.getbbox(value)
-            mask = Image.new("L", (right - left, bottom - top))
-            ImageDraw.Draw(mask).text((-left, -top), value, 255, font=font)
-            paint = _gradient(mask.size, ("#d63564", "#b4634f", "#367967"))
-            face.image.paste(paint, (_px(start), _px(637) - mask.height // 2), mask)
-        else:
-            face.ink(_RIGHT, 637, value, font, face.finish.ink, align="right")
-        for x in range(math.ceil(start), _RIGHT, 7):
-            face.dot(x + 1, 660, 1.5, _alpha(face.finish.accent, 120))
-    face.text(117, 640, name, 36, bold=True, width=name_end - 117, min_size=22)
+    value = str(score) if score is not None else "—"
+    font = face.font(38, True)
+    size = _ink_width(value, font)
+    start = _RIGHT - size
+    if tier == "UR" and score is not None:
+        left, top, right, bottom = font.getbbox(value)
+        mask = Image.new("L", (right - left, bottom - top))
+        ImageDraw.Draw(mask).text((-left, -top), value, 255, font=font)
+        paint = _gradient(mask.size, ("#d63564", "#b4634f", "#367967"))
+        face.image.paste(paint, (_px(start), _px(637) - mask.height // 2), mask)
+    else:
+        face.ink(_RIGHT, 637, value, font, face.finish.ink, align="right")
+    for x in range(math.ceil(start), _RIGHT, 7):
+        face.dot(x + 1, 660, 1.5, _alpha(face.finish.accent, 120))
+    face.text(117, 640, name, 36, bold=True, width=start - 139, min_size=22)
 
     if ja and work:
         ja, _ = face.fit(ja, _CONTENT * .48, 16)
@@ -413,15 +407,45 @@ def _rank_row(face: _Face, y: int, cells: list[tuple[str, str]]) -> None:
         face.text(left + width / 2, y + 44, value, 21, bold=True, align="center", width=width - 12, min_size=15)
 
 
-def _wish_tile(face: _Face, y: int, wish: str) -> None:
-    face.rounded((_LEFT, y, _RIGHT, y + _WISH_HEIGHT), 10, _alpha(face.finish.accent, 20))
-    face.text(_LEFT + 12, y + 17, "愿望", 14, face.finish.ink, bold=True)
-    face.text(_LEFT + 12, y + 43, wish, 18, _MUTED, width=_CONTENT - 24, min_size=16)
+def _card_note(profile: CardProfile) -> tuple[str, str]:
+    if wish := _label(profile.wish, 400):
+        return "愿望", wish
+    summary = _label(profile.summary, 1600)
+    # Match the viewer's way of marking Japanese (Chinese summaries can quote kana names).
+    japanese = re.search(r"[ぁ-ゖ]", summary) and not re.search(r"[的是了们这个她他]", summary)
+    return ("日文简介" if japanese else "简介"), summary or "暂无资料"
 
 
-def _radar_label(face: _Face, x: int, y: int, axis: str, score: int, tier: str, inline: bool) -> None:
+def _note_lines(text: str, font: ImageFont.FreeTypeFont) -> list[str]:
+    lines = []
+    width = _CONTENT - 24
+    for i in range(3):
+        if _ink_width(text, font) <= width:
+            lines.append(text)
+            break
+        suffix = "…" if i == 2 else ""
+        lo, hi = 1, len(text) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _ink_width(text[:mid].rstrip() + suffix, font) <= width:
+                lo = mid
+            else:
+                hi = mid - 1
+        lines.append(text[:lo].rstrip() + suffix)
+        text = text[lo:].lstrip()
+    return lines
+
+
+def _note_tile(face: _Face, y: int, title: str, lines: list[str], height: int) -> None:
+    face.rounded((_LEFT, y, _RIGHT, y + height), 10, _alpha(face.finish.accent, 20))
+    face.text(_LEFT + 12, y + 17, title, 14, face.finish.ink, bold=True)
+    for i, line in enumerate(lines):
+        face.text(_LEFT + 12, y + 43 + i * _NOTE_STEP, line, 18, _MUTED, width=_CONTENT - 24)
+
+
+def _radar_label(face: _Face, x: int, y: int, axis: str, score: int | None, tier: str, inline: bool) -> None:
     label, number = face.font(15), face.font(21, True)
-    value = str(score)
+    value = str(score) if score is not None else "—"
     label_width, number_width = _ink_width(axis, label), _ink_width(value, number)
     tag_width = 0 if tier == "N" else 8 + 7 * len(tier)
     width = number_width + (tag_width + 5 if tag_width else 0)
@@ -453,22 +477,27 @@ def _radar(face: _Face, y: int, readings: list[tuple[int, str]]) -> None:
     for ring in (25, 50, 75, 100):
         points = [vertex(i, ring) for i in range(6)]
         face.line(points + points[:1], _alpha(_MUTED, 82 if ring == 100 else 37), 1.5)
-    for i, (score, _) in enumerate(readings):
-        face.line(((cx, cy), vertex(i, max(100, score))), _alpha(_MUTED, 37), 1.5)
-    shape = [vertex(i, score) for i, (score, _) in enumerate(readings)]
-    face.polygon(shape, _alpha(face.finish.accent, 55))
-    face.line(shape + shape[:1], face.finish.accent, 2.5)
-    for (x, point_y), (_, tier) in zip(shape, readings):
-        face.dot(x, point_y, 4 if tier == "N" else 5.5,
-                 "#8993ae" if tier == "N" else _FINISHES[tier].accent, "#fff9fd")
+    labels = readings or [(None, "N")] * len(_AXES)
+    for i, (score, _) in enumerate(labels):
+        face.line(((cx, cy), vertex(i, max(100, score or 0))), _alpha(_MUTED, 37), 1.5)
+    if readings:
+        shape = [vertex(i, score) for i, (score, _) in enumerate(readings)]
+        face.polygon(shape, _alpha(face.finish.accent, 55))
+        face.line(shape + shape[:1], face.finish.accent, 2.5)
+        for (x, point_y), (_, tier) in zip(shape, readings):
+            face.dot(x, point_y, 4 if tier == "N" else 5.5,
+                     "#8993ae" if tier == "N" else _FINISHES[tier].accent, "#fff9fd")
     slots = ((272, 14), (440, 98), (440, 214), (272, 285), (104, 214), (104, 98))
-    for i, ((x, offset), axis, (score, tier)) in enumerate(zip(slots, _AXES, readings)):
+    for i, ((x, offset), axis, (score, tier)) in enumerate(zip(slots, _AXES, labels)):
         _radar_label(face, x, y + offset, axis, score, tier, inline=i in (0, 3))
 
 
 def _chips(face: _Face, y: int, talents: list[tuple[str, str]]) -> None:
     face.text(_LEFT, y + 9, "天赋", 14, _MUTED)
     face.line(((_LEFT + 46, y + 9), (_RIGHT, y + 9)), _alpha(face.finish.accent, 73))
+    if not talents:
+        face.text(_LEFT, y + 36, "无", 18, _MUTED)
+        return
     width = _CONTENT if len(talents) == 1 else (_CONTENT - 8) // 2
     for i, (name, tier) in enumerate(talents):
         finish = _FINISHES[tier]
@@ -488,7 +517,7 @@ def _chips(face: _Face, y: int, talents: list[tuple[str, str]]) -> None:
 
 
 def render_card(card: Card, profile: CardProfile, artwork: Path, fonts: tuple[Path, Path]) -> bytes:
-    """Render a card as a 544px-wide RGB JPEG; omit empty profile sections."""
+    """Render every information section in a 544px-wide RGB JPEG."""
     tier = _tier(card.tier)
     finish = _FINISHES[tier]
     portrait = _portrait(artwork, finish.paper)
@@ -500,27 +529,27 @@ def render_card(card: Card, profile: CardProfile, artwork: Path, fonts: tuple[Pa
     details = " · ".join(part for part in (f"{year}年" if year else "", _label(profile.media, 40),
                                            _label(profile.gender, 20)) if part)
     score = _number(profile.score, 0, 999)
-    cells, wish = _ranks(profile, year), _label(profile.wish, 240)
+    cells = _ranks(profile, year)
+    note_title, note = _card_note(profile)
+    note_font = ImageFont.truetype(str(fonts[0]), _px(18))
+    note_lines = _note_lines(note, note_font)
+    note_height = _NOTE_HEIGHT + (len(note_lines) - 1) * _NOTE_STEP
     readings, talents = _readings(profile), _talents(profile)
 
     ranks_y = 682 + 24 * (bool(ja or work) + bool(details))
-    wish_y = ranks_y + (_RANK_HEIGHT + _GAP if cells else 0)
-    radar_y = wish_y + (_WISH_HEIGHT + _GAP if wish else 0)
-    chips_y = radar_y + (_RADAR_HEIGHT + _GAP if readings else 0)
+    note_y = ranks_y + _RANK_HEIGHT + _GAP
+    radar_y = note_y + note_height + _GAP
+    chips_y = radar_y + _RADAR_HEIGHT + _GAP
     rows = (len(talents) + 1) // 2
-    height = chips_y + 26 if not rows else chips_y + _CHIP_HEADER + rows * (_CHIP_HEIGHT + _CHIP_GAP) - _CHIP_GAP + 38
+    height = chips_y + (62 if not rows else _CHIP_HEADER + rows * (_CHIP_HEIGHT + _CHIP_GAP) - _CHIP_GAP + 38)
 
     face = _Face(height, fonts, finish)
     _mount(face, tier, portrait)
     _identity(face, card, tier, name, ja, work, details, score)
-    if cells:
-        _rank_row(face, ranks_y, cells)
-    if wish:
-        _wish_tile(face, wish_y, wish)
-    if readings:
-        _radar(face, radar_y, readings)
-    if talents:
-        _chips(face, chips_y, talents)
+    _rank_row(face, ranks_y, cells)
+    _note_tile(face, note_y, note_title, note_lines, note_height)
+    _radar(face, radar_y, readings)
+    _chips(face, chips_y, talents)
 
     with BytesIO() as output:
         face.image.resize((_WIDTH, height), Image.Resampling.LANCZOS).save(

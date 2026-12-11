@@ -119,3 +119,41 @@ def test_pillow_render_has_a_publishable_card_face(tier, tmp_path, local_font, c
         if tier == "UR":
             assert result.size == (544, 1360)
         result.verify()
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_all_tiers_keep_information_sections_when_details_are_missing(tier, tmp_path, local_font, monkeypatch):
+    pillow = pytest.importorskip("PIL.Image")
+    from nonebot_plugin_hvv_acgn import render_card as renderer
+
+    img = tmp_path / "portrait.webp"
+    pillow.new("RGB", (40, 50), "#674cdd").save(img)
+    words = []
+    write = renderer._Face.ink
+
+    def record(self, x, y, value, font, color, **kwargs):
+        words.append(value)
+        return write(self, x, y, value, font, color, **kwargs)
+
+    monkeypatch.setattr(renderer._Face, "ink", record)
+    card = Card(23, "角色", "", "作品", tier)
+    summary = "このキャラクターの紹介です。"
+    image = renderer.render_card(card, CardProfile(summary=summary), img, renderer.resolve_fonts(local_font))
+    assert {"NO. 000023", tier, "人气排名", "作品内排名", "登场年份", "未详", "日文简介", summary,
+            "战力", "智力", "羁绊", "人气", "幸运", "魅力", "天赋", "无"} <= set(words)
+    assert words.count("—") == 7  # Unknown overall rating and all six attributes, not fabricated zeros.
+    with pillow.open(io.BytesIO(image)) as jpeg:
+        jpeg.verify()
+
+
+def test_note_prefers_a_wish_and_wraps_long_synopses(local_font):
+    font_module = pytest.importorskip("PIL.ImageFont")
+    from nonebot_plugin_hvv_acgn import render_card as renderer
+
+    assert renderer._card_note(CardProfile()) == ("简介", "暂无资料")
+    assert renderer._card_note(CardProfile(summary="她是テスト。")) == ("简介", "她是テスト。")
+    assert renderer._card_note(CardProfile(wish="真实愿望", summary="角色简介")) == ("愿望", "真实愿望")
+    font = font_module.truetype(str(local_font), 36)
+    lines = renderer._note_lines("较长的简介内容" * 160, font)
+    assert len(lines) == 3 and lines[-1].endswith("…")
+    assert all(renderer._ink_width(line, font) <= renderer._CONTENT - 24 for line in lines)

@@ -127,6 +127,20 @@ def test_card_face_data_survives_offline_import(card_document, tmp_path, strict)
     assert (catalog.profile_for(catalog.get(103)).year, catalog.profile_for(catalog.get(103)).work_count) == (2026, 5)
 
 
+@pytest.mark.parametrize("strict", (True, False))
+def test_new_catalog_provides_regular_stats_in_all_tiers_without_sr(cards_path, tmp_path, strict):
+    target = tmp_path / "regular.sqlite3"
+    import_catalog(cards_path, target)
+    sqlite_pool = load_catalog(target, strict_tiers=strict)
+    json_pool = load_catalog(cards_path, strict_tiers=strict, with_profiles=True)
+    for card in json_pool:
+        profile = json_pool.profile_for(card)
+        assert profile.score is not None and len(profile.radar) == 6
+        assert profile.rank is not None and profile.work_rank is not None
+        assert not profile.wish and not profile.talents
+        assert sqlite_pool.profile_for(sqlite_pool.get(card.id)) == profile
+
+
 def test_legacy_sqlite_catalog_can_still_supply_basic_face(cards_path, tmp_path):
     current = tmp_path / "current.db"
     legacy = tmp_path / "legacy.db"
