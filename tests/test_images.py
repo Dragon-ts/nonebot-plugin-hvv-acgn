@@ -14,6 +14,7 @@ def catalog_card():
 
 
 def test_cache_prefers_local_ur_variant_and_invalidates_assets(tmp_path, catalog_card, monkeypatch):
+    pillow = pytest.importorskip("PIL.Image")
     preferred = tmp_path / "ur-bgm" / "123.webp"
     default = tmp_path / "cards" / "123.webp"
     for path in (preferred, default):
@@ -30,7 +31,10 @@ def test_cache_prefers_local_ur_variant_and_invalidates_assets(tmp_path, catalog
 
     def raster(card, profile, path, fonts):
         calls.append(path)
-        return b"\xff\xd8" + path.read_bytes() + b"\xff\xd9"
+        color = "#dd8855" if path.read_bytes() == b"first" else "#6688ee"
+        with io.BytesIO() as output:
+            pillow.new("RGB", (32, 48), color).save(output, format="JPEG")
+            return output.getvalue()
 
     service = images.CardImages(tmp_path, (font, font), cache, raster)
     profile = CardProfile(rank=5)
@@ -39,10 +43,15 @@ def test_cache_prefers_local_ur_variant_and_invalidates_assets(tmp_path, catalog
         result = list(pool.map(lambda _: service.render(catalog_card, lookup), range(8)))
     assert len(set(result)) == 1
     assert calls == [preferred]
-    assert len(list(cache.glob("card-*.jpg"))) == 1
+    cached = list(cache.glob("card-*.jpg"))
+    assert len(cached) == 1
+    # Correct boundary markers are not enough: corrupted JPEGs must be regenerated.
+    cached[0].write_bytes(b"\xff\xd8bad\xff\xd9")
+    assert service.render(catalog_card, lookup) == result[0]
+    assert calls == [preferred, preferred]
 
     preferred.write_bytes(b"replaced artwork")
-    assert b"replaced" in service.render(catalog_card, lookup)
+    assert service.render(catalog_card, lookup) != result[0]
     profile = CardProfile(rank=10)
     service.render(catalog_card, lookup)
     assert len(list(cache.glob("card-*.jpg"))) == 2
@@ -50,7 +59,7 @@ def test_cache_prefers_local_ur_variant_and_invalidates_assets(tmp_path, catalog
     assert not list(cache.glob(".render-*"))
     preferred.unlink()
     assert service.render(catalog_card, lookup) is not None
-    assert calls == [preferred, preferred, preferred, default]
+    assert calls == [preferred, preferred, preferred, preferred, default]
 
 
 def test_image_cache_is_optional_and_bad_ur_art_can_fall_back(tmp_path, catalog_card):
@@ -79,6 +88,17 @@ def test_image_cache_is_optional_and_bad_ur_art_can_fall_back(tmp_path, catalog_
         pytest.fail("no artwork: should not look up the visual profile")
 
     assert service.render(catalog_card, should_not_lookup) is None
+
+
+def test_font_path_resolution_failure_does_not_enable_images(tmp_path, monkeypatch):
+    pytest.importorskip("PIL.Image")
+    from nonebot_plugin_hvv_acgn import render_card
+
+    def unresolved(path):
+        raise RuntimeError("Could not determine home directory")
+
+    monkeypatch.setattr(render_card, "resolve_fonts", unresolved)
+    assert images.create_image_service(tmp_path, tmp_path / "font.ttf", None) is None
 
 
 @pytest.mark.parametrize("tier", TIERS)

@@ -88,7 +88,7 @@ def load_records(path: Path) -> Records:
     try:
         with path.open(encoding="utf-8-sig") as file:
             doc = json.load(file)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ProfileFormatError(f"could not read optional card records: {path}") from exc
     if not isinstance(doc, dict) or doc.get("attributes") != _RECORD_AXES:
         raise ProfileFormatError("sr.json must list the original five attributes in order")

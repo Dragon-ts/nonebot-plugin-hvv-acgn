@@ -7,6 +7,7 @@ import re
 import stat
 import threading
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -26,6 +27,35 @@ Raster = Callable[[Card, CardProfile, Path, tuple[Path, Path]], bytes]
 def _jpeg(data: bytes) -> bool:
     return (4 < len(data) <= _MAX_IMAGE_BYTES and data.startswith(b"\xff\xd8")
             and data.endswith(b"\xff\xd9"))
+
+
+def _read_cached(path: Path) -> bytes | None:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            data = file.read(_MAX_IMAGE_BYTES + 1)
+    except OSError:
+        return None
+    if not _jpeg(data):
+        return None
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(data), formats=("JPEG",)) as decoded:
+            if decoded.width * decoded.height > 2_000_000:
+                return None
+            decoded.load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+    try:
+        os.utime(path, None, follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass
+    return data
 
 
 def _file_stamp(path: Path) -> tuple[str, int, int]:
@@ -74,17 +104,9 @@ class CardImages:
                 inputs = (_LAYOUT_VERSION, card, profile, _file_stamp(image), tuple(map(_file_stamp, self.fonts)))
                 digest = hashlib.sha256(repr(inputs).encode("utf-8", errors="surrogatepass")).hexdigest()
                 cached = self.cache_dir / f"card-{digest}.jpg"
-                try:
-                    with cached.open("rb") as file:
-                        data = file.read(_MAX_IMAGE_BYTES + 1)
-                    if _jpeg(data):
-                        try:
-                            os.utime(cached, None)
-                        except OSError:
-                            pass
-                        return data
-                except OSError:
-                    pass
+                data = _read_cached(cached)
+                if data is not None:
+                    return data
             data = self._raster(card, profile, image, self.fonts)
             if not _jpeg(data):
                 raise ValueError("Pillow did not produce a supported JPEG")
@@ -136,7 +158,7 @@ def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path 
         if not resolved.is_dir():
             raise FileNotFoundError(f"not an artwork directory: {resolved}")
         fonts = resolve_fonts(font_path)
-    except (ImportError, OSError, ValueError) as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         logger.warning("四万分之一：卡图未启用，将仅发送文字 ({})", exc)
         return None
     return CardImages(resolved, fonts, cache_dir, render_card)

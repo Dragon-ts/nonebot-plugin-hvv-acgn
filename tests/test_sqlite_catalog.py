@@ -147,9 +147,10 @@ def test_legacy_sqlite_catalog_can_still_supply_basic_face(cards_path, tmp_path)
     assert catalog.profile_for(card) == CardProfile(rank=1)
 
 
-def test_invalid_optional_records_do_not_create_output(cards_path, tmp_path):
+@pytest.mark.parametrize("payload", ("{}", "[" * 2048 + "]" * 2048))
+def test_invalid_optional_records_do_not_create_output(cards_path, tmp_path, payload):
     records = tmp_path / "sr.json"
-    records.write_text("{}", encoding="utf-8")
+    records.write_text(payload, encoding="utf-8")
     out = tmp_path / "target.db"
     with pytest.raises(ProfileFormatError):
         import_catalog(cards_path, out, records_path=records)
