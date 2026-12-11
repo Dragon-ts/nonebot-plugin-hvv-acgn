@@ -195,6 +195,9 @@ class SQLiteCardPool:
 
     def _card(self, row: tuple[int, str, str, str, int, int]) -> Card:
         card_id, name, ja, work, tier, pos = row
+        # SQLite INTEGER affinity does not forbid nonnumeric text in non-rowid columns.
+        if type(card_id) is not int or not 0 < card_id <= _MAX_CARD_ID:
+            raise PoolFormatError("SQLite card catalog contains an invalid card ID")
         if self._strict:
             tier = len(TIERS) - 1 - bisect_left(self._cutoffs, pos)
         return Card(card_id, name, ja, work, TIERS[tier])

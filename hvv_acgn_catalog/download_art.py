@@ -5,7 +5,8 @@ import argparse
 import os
 import stat
 import time
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
+from contextlib import ExitStack
 from http.client import HTTPException
 from itertools import islice
 from pathlib import Path
@@ -47,8 +48,12 @@ def _valid_webp(data: bytes) -> bool:
     while pos + 8 <= len(data):
         kind = data[pos:pos + 4]
         size = int.from_bytes(data[pos + 4:pos + 8], "little")
-        has_image |= size > 0 and kind in (b"VP8 ", b"VP8L", b"ANMF")
-        pos += 8 + size + (size & 1)
+        frame = pos + 8
+        # Check framing and frame signatures without requiring a pixel decoder.
+        has_image |= ((kind == b"VP8 " and size > 10 and data[frame + 3:frame + 6] == b"\x9d\x01\x2a")
+                      or (kind == b"VP8L" and size > 5 and data[frame:frame + 1] == b"\x2f")
+                      or (kind == b"ANMF" and size > 29))
+        pos = frame + size + (size & 1)
     return pos == len(data) and has_image
 
 
@@ -105,6 +110,12 @@ def _download(output: Path, cards: Iterable[tuple[int, bool]], opener: OpenerDir
             next_request = time.monotonic() + _MIN_INTERVAL
             try:
                 with opener.open(request, timeout=_TIMEOUT) as response:
+                    if response.status != 200:
+                        raise ValueError(f"unexpected HTTP {response.status}: {relative}")
+                    announced = response.headers.get("Content-Length")
+                    length = int(announced) if announced is not None else None
+                    if length is not None and not 0 < length <= _MAX_BYTES:
+                        raise ValueError(f"invalid, incomplete or oversized WebP: {relative}")
                     data = response.read(_MAX_BYTES + 1)
             except HTTPError as exc:
                 exc.close()
@@ -116,7 +127,7 @@ def _download(output: Path, cards: Iterable[tuple[int, bool]], opener: OpenerDir
                 else:
                     optional_missing += 1
                 continue
-            if not _valid_webp(data):
+            if (length is not None and len(data) != length) or not _valid_webp(data):
                 raise ValueError(f"invalid, incomplete or oversized WebP: {relative}")
             if _save_new(target, data):
                 downloaded += 1
@@ -137,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=_positive_int, help=f"maximum catalog cards (default: {_DEFAULT_LIMIT})")
     parser.add_argument("--source-tiers", action="store_true", help="use the catalog's original rarity tiers")
     parser.add_argument("--ur-bgm", action="store_true", help="also try the alternate UR art for selected URs or IDs")
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
     if bool(args.ids) == bool(args.catalog):
         parser.error("provide character IDs or --catalog, not both")
     if args.catalog is None and (args.tier or args.limit is not None or args.source_tiers):
@@ -148,9 +159,14 @@ def main(argv: list[str] | None = None) -> int:
             cards = [(card_id, args.ur_bgm) for card_id in dict.fromkeys(args.ids)]
         else:
             pool = load_catalog(args.catalog, strict_tiers=not args.source_tiers)
-            selected = (card for card in pool if args.tier is None or card.tier == args.tier)
             limit = min(len(pool), args.limit or _DEFAULT_LIMIT)
-            cards = [(card.id, args.ur_bgm and card.tier == "UR") for card in islice(selected, limit)]
+            # Finish reading the catalog and close its cursor before waiting on HTTP.
+            with ExitStack() as scope:
+                rows = iter(pool)
+                if isinstance(rows, Generator):
+                    scope.callback(rows.close)
+                selected = (card for card in rows if args.tier is None or card.tier == args.tier)
+                cards = [(card.id, args.ur_bgm and card.tier == "UR") for card in islice(selected, limit)]
             if not cards:
                 raise ValueError("no cards selected")
         return _download(args.output, cards, build_opener(_NoRedirect()))

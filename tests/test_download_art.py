@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -10,8 +12,15 @@ import pytest
 from hvv_acgn_catalog import download_art, import_catalog, load_catalog
 
 _BASE = "https://binbilibili.github.io/hvv-ACGN100b/assets"
-# A synthetic container to test framing, not a bundled illustration.
-_WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8L\x04\x00\x00\x00test"
+# Synthetic 1x1 black pixel, generated with Pillow; no source artwork is bundled.
+_WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8L\x0e\x00\x00\x00/\x00\x00\x00\x00\x07\x10\x11\xfd\x0fDD\xff\x03"
+
+
+class _Response(BytesIO):
+    def __init__(self, body, status=200, length=None):
+        super().__init__(body)
+        self.status = status
+        self.headers = {"Content-Length": str(len(body) if length is None else length)}
 
 
 class _Source:
@@ -29,7 +38,9 @@ class _Source:
         if callable(reply):
             reply()
             reply = _WEBP
-        return BytesIO(reply)
+        if isinstance(reply, tuple):
+            return _Response(*reply)
+        return _Response(reply)
 
 
 @pytest.fixture
@@ -60,7 +71,7 @@ def test_explicit_ids_are_deduplicated_and_can_resume(tmp_path, source, capsys):
     source.urls.clear()
     prior = tmp_path / "cards/10452.webp"
     prior.write_bytes(b"user-owned file")
-    assert download_art.main(["--output", str(tmp_path), "10452", "273"]) == 0
+    assert download_art.main(["10452", "--output", str(tmp_path), "273"]) == 0
     assert source.urls == []
     assert prior.read_bytes() == b"user-owned file"
     assert "already present 2" in capsys.readouterr().out
@@ -83,6 +94,34 @@ def test_catalog_selection_parity(tmp_path, source, card_document, strict):
         assert source.urls == [f"{_BASE}/{variant}/{card_id}.webp" for variant in ("cards", "ur-bgm")]
 
 
+def test_sqlite_cursor_is_closed_before_network(tmp_path, source, card_document):
+    original, catalog = tmp_path / "cards.json", tmp_path / "cards.sqlite3"
+    original.write_text(json.dumps(card_document), encoding="utf-8")
+    import_catalog(original, catalog)
+    first = card_document["cards"]["id"][0]
+
+    def need_unlocked_database():
+        with closing(sqlite3.connect(catalog, timeout=0)) as conn, conn:
+            conn.execute("UPDATE cards SET name = name WHERE pos = 1")
+
+    source.replies[f"{_BASE}/cards/{first}.webp"] = need_unlocked_database
+    assert download_art.main(["--catalog", str(catalog), "--limit", "1", "--output", str(tmp_path)]) == 0
+
+
+def test_sqlite_rejects_nonnumeric_id_before_network(tmp_path, source, card_document, capsys):
+    original, catalog = tmp_path / "cards.json", tmp_path / "cards.sqlite3"
+    original.write_text(json.dumps(card_document), encoding="utf-8")
+    import_catalog(original, catalog)
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        conn.execute("UPDATE cards SET id = 'not-a-number' WHERE pos = 1")
+    with pytest.raises(SystemExit) as failed:
+        download_art.main(["--catalog", str(catalog), "--limit", "1", "--output", str(tmp_path)])
+    assert failed.value.code == 1
+    assert "invalid card ID" in capsys.readouterr().err
+    assert source.urls == []
+    assert not (tmp_path / "cards").exists()
+
+
 def test_missing_standard_reports_partial_failure_but_continues(tmp_path, source, capsys):
     source.replies[f"{_BASE}/cards/1.webp"] = 404
     assert download_art.main(["--output", str(tmp_path), "1", "2"]) == 1
@@ -97,7 +136,10 @@ def test_missing_standard_reports_partial_failure_but_continues(tmp_path, source
     (302, "HTTP Error 302"),
     (b"<html>Not an image</html>", "invalid, incomplete or oversized WebP"),
     (_WEBP[:-1], "invalid, incomplete or oversized WebP"),
+    (_WEBP[:20] + b"x" + _WEBP[21:], "invalid, incomplete or oversized WebP"),
     (_WEBP + b"x" * 65, "invalid, incomplete or oversized WebP"),
+    ((_WEBP, 200, len(_WEBP) + 1), "invalid, incomplete or oversized WebP"),
+    ((_WEBP, 206), "unexpected HTTP 206"),
 ])
 def test_errors_stop_without_leaving_partial_files(tmp_path, source, monkeypatch, capsys, reply, error):
     monkeypatch.setattr(download_art, "_MAX_BYTES", 64)
