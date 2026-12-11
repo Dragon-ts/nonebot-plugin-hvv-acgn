@@ -22,7 +22,8 @@ Homepage = "https://github.com/Dragon-ts/nonebot-plugin-hvv-acgn"
 Issues = "https://github.com/Dragon-ts/nonebot-plugin-hvv-acgn/issues"
 
 [project.optional-dependencies]
-images = ["Pillow>=11.3,<13"]
+images = ["Pillow>=11.3,<13", "fonttools>=4.60,<5"]
+template = ["playwright>=1.51,<2"]
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]

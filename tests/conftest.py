@@ -45,3 +45,32 @@ def local_font():
         if path.is_file():
             return path.resolve()
     pytest.skip("rendering tests require an installed font")
+
+
+@pytest.fixture
+def ur_template_dir(tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    from hvv_acgn_catalog.ur_layout import LAYERS, RUNS, SIZE
+
+    folder = tmp_path / "ur-template"
+    folder.mkdir()
+    # Generated test art/layout, not a screenshot or data from the upstream game.
+    for name, color in zip(LAYERS, ("#e3d4f3", "#00000000", "#00000000", "#d5246b")):
+        image.new("RGBA", SIZE, color).save(folder / name)
+    doc = {
+        "format": 1,
+        "artBox": [60, 22, 424, 566], "artRadius": 13,
+        "originBox": [40, 667, 464, 50], "wishBox": [40, 805, 464, 60],
+        "svg": [40, 880, 464, 300], "radarLabels": [[40, 870, 80, 50]] * 6,
+        "referenceTiers": ["N", "N", "N", "R", "N", "N"], "badge": None,
+        "shape": {key: [115, 50, 121, 165] for key in ("fill", "stroke", "grid", "dot", "fillN", "fillR")},
+        "text": {},
+    }
+    for index, (key, lengths) in enumerate(RUNS.items()):
+        doc["text"][key] = [[{
+            "x": 453 if key == "score" else 43 + 50 * j,
+            "baseline": 600 + index * 36 + 24 * (i + j), "w": 35, "boxWidth": 180,
+            "size": 19, "weight": 400, "spacing": 0, "color": [37, 24, 50, 255],
+        } for j in range(length)] for i, length in enumerate(lengths)]
+    (folder / "ur-layout.json").write_text(json.dumps(doc), encoding="utf-8")
+    return folder

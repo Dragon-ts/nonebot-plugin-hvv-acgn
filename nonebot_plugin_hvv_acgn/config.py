@@ -9,4 +9,5 @@ class Config(BaseModel):
     hvv_acgn_strict_tiers: bool = True
     hvv_acgn_art_dir: Path | None = None
     hvv_acgn_font_path: Path | None = None
+    hvv_acgn_ur_template_dir: Path | None = None
     hvv_acgn_records_path: Path | None = None

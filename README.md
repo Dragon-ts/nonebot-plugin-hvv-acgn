@@ -1,6 +1,6 @@
 # NoneBot2 · 四万分之一
 
-[四万分之一离线版（hvv-ACGN100b）](https://github.com/BInBilibili/hvv-ACGN100b)的独立移植，支持文字抽卡和可选 Pillow 卡图。复用上游的卡池数据格式，无需运行网页、浏览器或 Node.js。插件安装包不包含上游数据或素材。
+[四万分之一离线版（hvv-ACGN100b）](https://github.com/BInBilibili/hvv-ACGN100b)的独立移植，支持文字抽卡和可选 Pillow 卡图。复用上游的卡池数据格式，机器人运行时不需要网页、浏览器或 Node.js。插件安装包不包含上游数据或素材。
 
 ## 安装到已有 NoneBot2 机器人
 
@@ -38,6 +38,7 @@ Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/BInBilibili/hvv-ACGN10
 | `HVV_ACGN_STRICT_TIERS` | `true` | 如当前网页版，按人气分配档位但保留各档人数；设 `false` 使用文件原档位 |
 | `HVV_ACGN_ART_DIR` | 未配置（只发文字） | 本地立绘目录，通常指向上游项目的 `assets` |
 | `HVV_ACGN_FONT_PATH` | 自动找系统中日韩字体 | 可指定本地 `.ttf`、`.ttc` 或 `.otf` 字体 |
+| `HVV_ACGN_UR_TEMPLATE_DIR` | 未配置（仍用独立绘制样式） | UR 原型空白模板目录；只影响 UR，见下文 |
 | `HVV_ACGN_RECORDS_PATH` | 未配置 | 可选 `sr.json`，仅 JSON 卡池在开启卡图时读取；SQLite 用导入参数 `--records` |
 
 相对路径基于机器人进程的工作目录。第一次使用游戏指令时加载卡池、创建存档；更新文件或配置后重启机器人。玩家按「适配器 + 用户 ID」区分，同一 QQ 号可跨群使用；不和网页存档互通。
@@ -78,7 +79,7 @@ HVV_ACGN_RECORDS_PATH=D:/hvv-ACGN100b/data/sr.json
 
 - 按角色 ID 查找 `assets/cards/<id>.webp`；UR 优先使用可选的 `assets/ur-bgm/<id>.webp`。也可直接把少量 `<id>.webp` 放在配置目录下。机器人运行时不联网取图。
 - 需要中日韩字体。Windows 可使用微软雅黑；Debian/Ubuntu 可安装 `fonts-noto-cjk`。若缺立绘、字体或 Pillow，或卡图生成出错，仍会发文字，抽中的卡照常计入图鉴。
-- Pillow 在成功抽到卡后绘制 N/R/SR/SSR/UR 卡图，不批量预渲染。最多缓存 256 张 JPEG（LocalStore 的插件缓存目录下 `card-images`），可删除缓存再生成。原始立绘和存档不在该缓存中。
+- Pillow 在成功抽到卡后绘制 N/R/SR/SSR/UR 卡图，不批量预渲染。最多缓存 256 张卡图（LocalStore 的插件缓存目录下 `card-images`），独立绘制样式用 JPEG，UR 原型用无损 PNG。原始立绘、模板和存档不在该缓存中。
 
 SQLite 卡池若想保留愿望、六维、天赋和评分，可另导入一个新文件，并把 `HVV_ACGN_CARDS_PATH` 指向它：
 
@@ -87,6 +88,28 @@ python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlit
 ```
 
 新库运行时不需要原始 JSON 或 `sr.json`。只想出简版卡图时，无需提供 `sr.json`。
+
+### 可选：启用原型 UR 卡面（源码版本）
+
+这个样式使用最初 Pillow 预览的合成方式，而不是重新绘制边框。它会在 `/开包` 抽到 UR 时发送 544×1360 的无损 PNG；N、R、SR、SSR 不变。先按上一节配置立绘和卡面详情（`sr.json` 或带 `--records` 导入的 SQLite）。
+
+在**机器人根目录**安装当前源码与一次性模板工具，路径按实际克隆位置调整：
+
+```bash
+python -m pip install -e './nonebot-plugin-hvv-acgn[images,template]'
+python -m playwright install chromium
+python -m hvv_acgn_catalog.prepare_ur
+```
+
+如果已经装了 Chromium、Chrome 或 Edge，可跳过浏览器安装，用 `python -m hvv_acgn_catalog.prepare_ur --browser "浏览器可执行文件路径"`。若公开镜像加载超时，可启动有权使用的本地离线网页版，再加 `--site http://127.0.0.1:8787/`（端口按实际修改）。工具使用隔离的临时浏览器会话，不读取或改动日常浏览器存档；只把 4 张空白层和布局保存到本地，不保存角色立绘或字体。已有原型模板时，直接用它的 `ur-layout.json` 和 4 张 `ur-*.png` 即可，不必运行 Playwright。
+
+在机器人的 `.env` 加上下面一行并重启。若用 `--output` 另选目录，这里也要填相同目录：
+
+```dotenv
+HVV_ACGN_UR_TEMPLATE_DIR=data/hvv_acgn/ur-template
+```
+
+Chromium 只在准备模板时使用；开包只用本地的 Pillow、模板、字体和立绘。如果显式配置的模板无效，UR 会回退为文字，不会悄悄替换成另一种卡面。同一份模板、卡池详情、字体和立绘可重现原预览；上游页面或本机字体变化可能导致差异。模板和素材不随插件分发，请只在有权使用的情况下本地准备。
 
 ### 可选：用脚本准备本地立绘
 

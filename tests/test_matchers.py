@@ -46,13 +46,14 @@ class CaptureBot(Bot):
 
 @pytest.fixture
 def configure(tmp_path, monkeypatch):
-    def apply(cards_path, *, art_dir=None, font_path=None, records_path=None):
+    def apply(cards_path, *, art_dir=None, font_path=None, records_path=None, ur_template_dir=None):
         config = nonebot.get_driver().config
         monkeypatch.setattr(config, "hvv_acgn_cards_path", cards_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_db_path", tmp_path / "bot.sqlite3", raising=False)
         monkeypatch.setattr(config, "hvv_acgn_art_dir", art_dir, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_font_path", font_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_records_path", records_path, raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_ur_template_dir", ur_template_dir, raising=False)
         monkeypatch.setattr(plugin.localstore, "BASE_CACHE_DIR", tmp_path / "cache")
         monkeypatch.setattr(plugin, "_game", None)
     return apply
@@ -182,6 +183,32 @@ def test_open_sends_real_onebot_image_and_commits(
                 jpeg.load()
         assert "共持有 1 张" in await bot.say("/图鉴")
         assert len(list((tmp_path / "cache").rglob("card-*.jpg"))) == 1
+
+    asyncio.run(run())
+
+
+def test_open_sends_original_ur_as_png(cards_path, configure, tmp_path, monkeypatch, local_font, ur_template_dir):
+    image = pytest.importorskip("PIL.Image")
+    pytest.importorskip("fontTools")
+    art = tmp_path / "assets" / "ur-bgm"
+    art.mkdir(parents=True)
+    image.new("RGB", (90, 120), "#ee6699").save(art / "101.webp")
+    monkeypatch.setattr(CardPool, "draw_basic", lambda pool, _: (pool.get(101),))
+    configure(cards_path, art_dir=art.parent, font_path=local_font, ur_template_dir=ur_template_dir)
+
+    async def run():
+        bot = CaptureBot()
+        await bot.say("/领包")
+        assert "剩余基础包 9 个" in await bot.say("/开包")
+        segment = bot.sent[-1][0]
+        assert segment.type == "image"
+        data = base64.b64decode(segment.data["file"].removeprefix("base64://"))
+        with image.open(io.BytesIO(data)) as png:
+            assert png.format == "PNG" and png.size == (544, 1360)
+            png.load()
+        assert "共持有 1 张" in await bot.say("/图鉴")
+        cached = list((tmp_path / "cache").rglob("card-*.png"))
+        assert len(cached) == 1 and cached[0].read_bytes() == data
 
     asyncio.run(run())
 

@@ -5,22 +5,29 @@ import hashlib
 import os
 import re
 import stat
+import struct
 import threading
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 
 from nonebot import logger
 
 from hvv_acgn_catalog import Card
 from hvv_acgn_catalog.profile import CardProfile
+from hvv_acgn_catalog.ur_layout import SIZE as _UR_SIZE
+
+if TYPE_CHECKING:
+    from .render_ur import URTemplate
 
 _LAYOUT_VERSION = "hvv-0.3.0-1"
 _MAX_ART_BYTES = 32 * 1024 * 1024
 _MAX_IMAGE_BYTES = 2 * 1024 * 1024
+_MAX_PNG_BYTES = 3 * 1024 * 1024
 _MAX_CACHE_FILES = 256
-_CACHE_NAME = re.compile(r"card-[0-9a-f]{64}\.jpg")
+_CACHE_NAME = re.compile(r"card-[0-9a-f]{64}\.(jpg|png)")
 Raster = Callable[[Card, CardProfile, Path, tuple[Path, Path]], bytes]
 
 
@@ -29,7 +36,14 @@ def _jpeg(data: bytes) -> bool:
             and data.endswith(b"\xff\xd9"))
 
 
+def _png(data: bytes) -> bool:
+    return (24 < len(data) <= _MAX_PNG_BYTES and data.startswith(b"\x89PNG\r\n\x1a\n")
+            and data.endswith(b"IEND\xaeB`\x82"))
+
+
 def _read_cached(path: Path) -> bytes | None:
+    png = path.suffix == ".png"
+    maximum = _MAX_PNG_BYTES if png else _MAX_IMAGE_BYTES
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
@@ -37,19 +51,29 @@ def _read_cached(path: Path) -> bytes | None:
         with os.fdopen(os.open(path, flags), "rb") as file:
             if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
                 return None
-            data = file.read(_MAX_IMAGE_BYTES + 1)
+            data = file.read(maximum + 1)
     except OSError:
         return None
-    if not _jpeg(data):
+    if not (_png(data) if png else _jpeg(data)):
         return None
     from PIL import Image
 
     try:
-        with Image.open(BytesIO(data), formats=("JPEG",)) as decoded:
-            if decoded.width * decoded.height > 2_000_000:
-                return None
-            decoded.load()
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        formats = ("PNG" if png else "JPEG",)
+        with Image.open(BytesIO(data), formats=formats) as decoded:
+            if png:
+                if decoded.size != _UR_SIZE:
+                    return None
+                decoded.verify()
+            else:
+                if decoded.width * decoded.height > 2_000_000:
+                    return None
+                decoded.load()
+        if png:
+            # verify() checks chunk CRCs; reopen to check that the pixels actually decode.
+            with Image.open(BytesIO(data), formats=formats) as decoded:
+                decoded.load()
+    except (OSError, ValueError, SyntaxError, struct.error, Image.DecompressionBombError):
         return None
     try:
         os.utime(path, None, follow_symlinks=False)
@@ -64,15 +88,18 @@ def _file_stamp(path: Path) -> tuple[str, int, int]:
 
 
 class CardImages:
-    def __init__(self, art_dir: Path, fonts: tuple[Path, Path], cache_dir: Path | None, raster: Raster) -> None:
+    def __init__(self, art_dir: Path, fonts: tuple[Path, Path], cache_dir: Path | None, raster: Raster,
+                 *, ur_template: URTemplate | None = None, ur_unavailable: bool = False) -> None:
         self.art_dir = art_dir
         self.fonts = fonts
         self.cache_dir = cache_dir
         self._raster = raster
+        self._ur_template = ur_template
+        self._ur_unavailable = ur_unavailable
         self._lock = threading.Lock()
 
     def render(self, card: Card, lookup: Callable[[Card], CardProfile]) -> bytes | None:
-        if card.id <= 0:
+        if card.id <= 0 or (card.tier == "UR" and self._ur_unavailable):
             return None
         filename = f"{card.id}.webp"
         defaults = (self.art_dir / "cards" / filename, self.art_dir / filename)
@@ -99,17 +126,25 @@ class CardImages:
     def _render_cached(self, card: Card, profile: CardProfile, image: Path) -> bytes:
         # Serialize rasterization to bound peak temporary pixel memory, including concurrent identical draws.
         with self._lock:
+            template = self._ur_template if card.tier == "UR" else None
             cached = None
             if self.cache_dir is not None:
                 inputs = (_LAYOUT_VERSION, card, profile, _file_stamp(image), tuple(map(_file_stamp, self.fonts)))
+                if template is not None:
+                    inputs += (template.cache_key,)
                 digest = hashlib.sha256(repr(inputs).encode("utf-8", errors="surrogatepass")).hexdigest()
-                cached = self.cache_dir / f"card-{digest}.jpg"
+                cached = self.cache_dir / f"card-{digest}.{'png' if template is not None else 'jpg'}"
                 data = _read_cached(cached)
                 if data is not None:
                     return data
-            data = self._raster(card, profile, image, self.fonts)
-            if not _jpeg(data):
-                raise ValueError("Pillow did not produce a supported JPEG")
+            if template is not None:
+                data = template.render(card, profile, image)
+                valid = _png(data)
+            else:
+                data = self._raster(card, profile, image, self.fonts)
+                valid = _jpeg(data)
+            if not valid:
+                raise ValueError("Pillow did not produce a supported card image")
             if cached is not None:
                 self._save_cache(cached, data)
             return data
@@ -149,7 +184,8 @@ class CardImages:
             path.unlink(missing_ok=True)
 
 
-def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path | None) -> CardImages | None:
+def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path | None,
+                         *, ur_template_dir: Path | None = None) -> CardImages | None:
     try:
         # Import only on opt-in; text deployments do not need Pillow or a CJK font.
         from .render_card import render_card, resolve_fonts
@@ -161,4 +197,13 @@ def create_image_service(art_dir: Path, font_path: Path | None, cache_dir: Path 
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         logger.warning("四万分之一：卡图未启用，将仅发送文字 ({})", exc)
         return None
-    return CardImages(resolved, fonts, cache_dir, render_card)
+    template = None
+    if ur_template_dir is not None:
+        try:
+            from .render_ur import URTemplate
+
+            template = URTemplate(ur_template_dir, fonts, custom_font=font_path is not None)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("四万分之一：UR 原型模板不可用，将仅发送 UR 文字 ({})", exc)
+    return CardImages(resolved, fonts, cache_dir, render_card, ur_template=template,
+                      ur_unavailable=ur_template_dir is not None and template is None)

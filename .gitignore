@@ -6,6 +6,11 @@ __pycache__/
 build/
 dist/
 data/
+ur-layout.json
+ur-base.png
+ur-over-art.png
+ur-foil.png
+ur-score-ink.png
 .env
 .env.*
 .pypirc
