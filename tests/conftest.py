@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 import nonebot
 import pytest
@@ -30,3 +32,16 @@ def cards_path(tmp_path, card_document):
     path = tmp_path / "cards.json"
     path.write_text(json.dumps(card_document, ensure_ascii=False), encoding="utf-8")
     return path
+
+
+@pytest.fixture
+def local_font():
+    font = pytest.importorskip("PIL.ImageFont")
+    for name in ("msyh.ttc", "NotoSansCJK-Regular.ttc", "PingFang.ttc", "DejaVuSans.ttf", "segoeui.ttf"):
+        try:
+            path = Path(os.fsdecode(font.truetype(name, 16).path))
+        except OSError:
+            continue
+        if path.is_file():
+            return path.resolve()
+    pytest.skip("rendering tests require an installed font")

@@ -1,27 +1,35 @@
 import asyncio
+import base64
+import io
+import sys
 from itertools import count
 from unittest.mock import Mock
 
 import nonebot
 import pytest
 from nonebot.adapters.onebot.v11 import Adapter, Bot, GroupMessageEvent, Message
+from nonebot.adapters.onebot.v11.exception import ActionFailed
 from nonebot.message import handle_event
 
-from hvv_acgn_catalog import import_catalog
+from hvv_acgn_catalog import CardPool, import_catalog
 
 import nonebot_plugin_hvv_acgn as plugin
 
 
 class CaptureBot(Bot):
-    def __init__(self) -> None:
+    def __init__(self, *, reject_images: bool = False) -> None:
         adapter = Mock(spec=Adapter)
         adapter.get_name.return_value = "OneBot V11"
         super().__init__(adapter, "11001")
-        self.sent: list[str] = []
+        self.sent: list[Message] = []
+        self.reject_images = reject_images
         self._message_ids = count(1)
 
     async def send(self, event, message, **kwargs):
-        self.sent.append(Message(message).extract_plain_text())
+        msg = Message(message)
+        if self.reject_images and any(segment.type == "image" for segment in msg):
+            raise ActionFailed(retcode=100, message="synthetic adapter rejection")
+        self.sent.append(msg)
 
     async def say(self, text: str, *, user: int = 1234, group: int = 1008) -> str:
         before = len(self.sent)
@@ -33,15 +41,19 @@ class CaptureBot(Bot):
             group_id=group,
         ))
         assert len(self.sent) == before + 1
-        return self.sent[-1]
+        return self.sent[-1].extract_plain_text()
 
 
 @pytest.fixture
 def configure(tmp_path, monkeypatch):
-    def apply(cards_path):
+    def apply(cards_path, *, art_dir=None, font_path=None, records_path=None):
         config = nonebot.get_driver().config
         monkeypatch.setattr(config, "hvv_acgn_cards_path", cards_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_db_path", tmp_path / "bot.sqlite3", raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_art_dir", art_dir, raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_font_path", font_path, raising=False)
+        monkeypatch.setattr(config, "hvv_acgn_records_path", records_path, raising=False)
+        monkeypatch.setattr(plugin.localstore, "BASE_CACHE_DIR", tmp_path / "cache")
         monkeypatch.setattr(plugin, "_game", None)
     return apply
 
@@ -131,5 +143,66 @@ def test_invalid_config_explains_setting(cards_path, configure, monkeypatch):
     async def run():
         bot = CaptureBot()
         assert "检查 HVV_ACGN_* 配置" in await bot.say("/领包")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("use_sqlite,reject_images", [(False, False), (True, False), (True, True)],
+                         ids=("json", "sqlite", "adapter-rejects-image"))
+def test_open_sends_real_onebot_image_and_commits(
+    cards_path, configure, tmp_path, local_font, use_sqlite, reject_images,
+):
+    image = pytest.importorskip("PIL.Image")
+    art = tmp_path / "assets" / "cards"
+    art.mkdir(parents=True)
+    for card in CardPool.load(cards_path):
+        image.new("RGB", (84, 120), (80, card.id, 200)).save(art / f"{card.id}.webp")
+    catalog = cards_path
+    if use_sqlite:
+        catalog = cards_path.with_suffix(".sqlite3")
+        import_catalog(cards_path, catalog)
+        cards_path.unlink()
+    # Bad optional records must not disable JSON artwork or change SQLite reading.
+    configure(catalog, art_dir=art.parent, font_path=local_font, records_path=tmp_path / "missing-sr.json")
+
+    async def run():
+        bot = CaptureBot(reject_images=reject_images)
+        assert "领取了 10 个" in await bot.say("/领包")
+        reply = await bot.say("/开包")
+        assert "剩余基础包 9 个" in reply
+        if reject_images:
+            assert "抽到了 [N]" in reply
+            assert all(segment.type == "text" for segment in bot.sent[-1])
+        else:
+            segment = bot.sent[-1][0]
+            assert segment.type == "image"
+            assert segment.data["file"].startswith("base64://")
+            with image.open(io.BytesIO(base64.b64decode(segment.data["file"][9:]))) as jpeg:
+                assert jpeg.format == "JPEG" and jpeg.width > 400
+                jpeg.load()
+        assert "共持有 1 张" in await bot.say("/图鉴")
+        assert len(list((tmp_path / "cache").rglob("card-*.jpg"))) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ("no-pillow", "raised"))
+def test_open_text_fallback_still_commits(cards_path, configure, monkeypatch, tmp_path, failure):
+    configure(cards_path, art_dir=tmp_path)
+    if failure == "no-pillow":
+        monkeypatch.setitem(sys.modules, "nonebot_plugin_hvv_acgn.render_card", None)
+    else:
+        class BrokenRenderer:
+            def render(self, card, lookup):
+                raise RuntimeError("render failure after the transaction")
+        monkeypatch.setattr(plugin, "_load_images", lambda config: BrokenRenderer())
+
+    async def run():
+        bot = CaptureBot()
+        await bot.say("/领包")
+        reply = await bot.say("/开包")
+        assert "抽到了 [N]" in reply and "剩余基础包 9 个" in reply
+        assert all(segment.type == "text" for segment in bot.sent[-1])
+        assert "共持有 1 张" in await bot.say("/图鉴")
 
     asyncio.run(run())

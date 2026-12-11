@@ -1,6 +1,6 @@
 # NoneBot2 · 四万分之一
 
-[四万分之一离线版（hvv-ACGN100b）](https://github.com/BInBilibili/hvv-ACGN100b)的独立文字版移植。复用原项目的 `data/cards.json` 数据格式，不需要网页、Node.js 或卡图。插件代码包不包含上游数据或素材。
+[四万分之一离线版（hvv-ACGN100b）](https://github.com/BInBilibili/hvv-ACGN100b)的独立移植，支持文字抽卡和可选 Pillow 卡图。复用上游的卡池数据格式，无需运行网页、浏览器或 Node.js。插件安装包不包含上游数据或素材。
 
 ## 安装到已有 NoneBot2 机器人
 
@@ -36,6 +36,9 @@ Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/BInBilibili/hvv-ACGN10
 | `HVV_ACGN_CARDS_PATH` | `data/hvv_acgn/cards.json` | 原版列式卡池 JSON，或由下方命令生成的 SQLite 卡池；可用绝对路径 |
 | `HVV_ACGN_DB_PATH` | LocalStore 的插件数据目录下的 `game.sqlite3` | 可覆盖 SQLite 存档位置，例如指向旧版存档 |
 | `HVV_ACGN_STRICT_TIERS` | `true` | 如当前网页版，按人气分配档位但保留各档人数；设 `false` 使用文件原档位 |
+| `HVV_ACGN_ART_DIR` | 未配置（只发文字） | 本地立绘目录，通常指向上游项目的 `assets` |
+| `HVV_ACGN_FONT_PATH` | 自动找系统中日韩字体 | 可指定本地 `.ttf`、`.ttc` 或 `.otf` 字体 |
+| `HVV_ACGN_RECORDS_PATH` | 未配置 | 可选 `sr.json`，仅 JSON 卡池在开启卡图时读取；SQLite 用导入参数 `--records` |
 
 相对路径基于机器人进程的工作目录。第一次使用游戏指令时加载卡池、创建存档；更新文件或配置后重启机器人。玩家按「适配器 + 用户 ID」区分，同一 QQ 号可跨群使用；不和网页存档互通。
 
@@ -55,7 +58,35 @@ HVV_ACGN_CARDS_PATH=data/hvv_acgn/cards.sqlite3
 
 SQLite 卡池按需读取，不必在运行时加载整个 JSON。它和玩家存档 `game.sqlite3` 分开，切换卡池格式不会改动存档，也不需要 PostgreSQL。继续用 JSON 也可以，不用改原配置。
 
-导入只保留本插件使用的角色 ID、中日文名、作品名、原档位和原始顺序，不是完整网页数据的备份。建议另存原 JSON，方便更新卡池。SQLite 的索引也会占空间，文件不一定比 JSON 小。
+导入只保留插件使用的字段，不是完整网页数据的备份。建议另存原 JSON，方便更新；SQLite 的索引和卡面详情也会占空间，文件不一定比 JSON 小。**0.2.0 导入的 SQLite 卡池仍可直接用**，不改玩家存档；旧库没有详细资料，生成的是简版卡面。
+
+### 可选：开启 `/开包` 卡图
+
+在机器人使用的 Python 环境中安装图片依赖，然后把已有、可使用的本地素材路径写入机器人的 `.env` 并重启：
+
+```bash
+python -m pip install -U 'nonebot-plugin-hvv-acgn[images]'
+```
+
+```dotenv
+HVV_ACGN_ART_DIR=D:/hvv-ACGN100b/assets
+# 只在使用 JSON 卡池时填下面这项；不填也能生成简版卡图
+HVV_ACGN_RECORDS_PATH=D:/hvv-ACGN100b/data/sr.json
+# 如自动找不到中日韩字体，可手动填写字体路径
+# HVV_ACGN_FONT_PATH=D:/fonts/NotoSansCJK-Regular.ttc
+```
+
+- 按角色 ID 查找 `assets/cards/<id>.webp`；UR 优先使用可选的 `assets/ur-bgm/<id>.webp`。也可直接把少量 `<id>.webp` 放在配置目录下。不自动联网下载素材。
+- 需要中日韩字体。Windows 可使用微软雅黑；Debian/Ubuntu 可安装 `fonts-noto-cjk`。若缺立绘、字体或 Pillow，或卡图生成出错，仍会发文字，抽中的卡照常计入图鉴。
+- Pillow 在成功抽到卡后绘制 N/R/SR/SSR/UR 卡图，不批量预渲染。最多缓存 256 张 JPEG（LocalStore 的插件缓存目录下 `card-images`），可删除缓存再生成。原始立绘和存档不在该缓存中。
+
+SQLite 卡池若想保留愿望、六维、天赋和评分，可另导入一个新文件，并把 `HVV_ACGN_CARDS_PATH` 指向它：
+
+```bash
+python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlite3 --records path/to/sr.json
+```
+
+新库运行时不需要原始 JSON 或 `sr.json`。只想出简版卡图时，无需提供 `sr.json`。
 
 ## 指令
 
@@ -65,17 +96,17 @@ SQLite 卡池按需读取，不必在运行时加载整个 JSON。它和玩家�
 |---|---|
 | `/四万分之一` | 帮助 |
 | `/领包` | 初次送 10 个基础包；之后按宿主机本地日期每天可领 1 个 |
-| `/开包` | 消耗 1 个基础包，抽 1 张卡 |
+| `/开包` | 消耗 1 个基础包，抽 1 张卡；配置立绘后可发送卡图和剩余包数 |
 | `/图鉴 [页码]` | 看个人进度、拥有数量和卡片列表 |
 | `/查卡 初音未来` | 按中日文角色名、作品名或 `#角色ID` 查卡和持有状态 |
 
-首次抽卡必出随机 N；之后按原项目的第一等级基础概率抽档，再在档内等概率抽卡：N 51%、R 30%、SR 14%、SSR 4%、UR 1%。重复卡累计持有数。这里没有还原网页的等级、保底、星辰市场、十连、卡图或其他卡包；每日领包是文字版的简化规则。
+首次抽卡必出随机 N；之后按原项目的第一等级基础概率抽档，再在档内等概率抽卡：N 51%、R 30%、SR 14%、SSR 4%、UR 1%。重复卡累计持有数。这里没有还原网页的等级、保底、星辰市场、十连或其他卡包；每日领包是本插件的简化规则。
 
 ## 本地开发
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[test]'
+.\.venv\Scripts\python.exe -m pip install -e '.[test,images]'
 .\.venv\Scripts\python.exe -m pytest
 ```
 

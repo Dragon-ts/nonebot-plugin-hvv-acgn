@@ -4,7 +4,7 @@ import sqlite3
 from bisect import bisect_left
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from itertools import accumulate
+from itertools import accumulate, repeat
 from pathlib import Path, PurePath
 from random import Random
 
@@ -17,17 +17,33 @@ from .pool import (
     _key,
     _MAX_CARD_ID,
     _query_id,
+    _read_document,
     _RNG,
+    _strict_membership,
+)
+from .profile import (
+    AuthoredRecord,
+    CardProfile,
+    WorkInfo,
+    attribute_sums,
+    banded_scores,
+    build_profile,
+    load_records,
+    work_information,
+    work_positions,
 )
 
 _APPLICATION_ID = 0x48565641  # HVVA (separate from the player's database)
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _SQLITE_SUFFIXES = {".sqlite3", ".sqlite", ".db"}
 _SCHEMA = """
 CREATE TABLE works (
     id INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
-    folded_title TEXT
+    folded_title TEXT,
+    size INTEGER NOT NULL,
+    year INTEGER,
+    media TEXT NOT NULL
 );
 CREATE TABLE cards (
     pos INTEGER PRIMARY KEY CHECK (pos > 0),
@@ -37,8 +53,20 @@ CREATE TABLE cards (
     ja TEXT NOT NULL,
     work_id INTEGER NOT NULL REFERENCES works(id),
     folded_name TEXT,
-    folded_ja TEXT
+    folded_ja TEXT,
+    work_rank INTEGER NOT NULL,
+    gender TEXT NOT NULL,
+    raw_score INTEGER,
+    strict_score INTEGER
 );
+CREATE TABLE records (
+    card_id INTEGER PRIMARY KEY REFERENCES cards(id),
+    payload TEXT NOT NULL
+);
+"""
+_PROFILE_SELECT = """
+SELECT c.pos, c.work_rank, w.size, w.year, w.media, c.gender, c.raw_score, c.strict_score, r.payload
+FROM cards c JOIN works w ON w.id = c.work_id LEFT JOIN records r ON r.card_id = c.id
 """
 _SELECT = """
 SELECT c.id, c.name, c.ja, w.title, c.tier, c.pos
@@ -60,15 +88,24 @@ def _folded(label: str) -> str | None:
     return key if key != label else None
 
 
-def import_catalog(source: Path, destination: Path) -> int:
+def import_catalog(source: Path, destination: Path, *, records_path: Path | None = None) -> int:
     """Build a new SQLite catalog from JSON. Never overwrite an existing file."""
     if destination.suffix.lower() not in _SQLITE_SUFFIXES:
         raise ValueError("the SQLite output must end in .sqlite3, .sqlite, or .db")
     if destination.exists():
         raise FileExistsError(f"refusing to overwrite {destination}")
-    pool = CardPool.load(source, strict_tiers=False)
-    works = dict.fromkeys(card.work for card in pool)
-    work_ids = {title: i for i, title in enumerate(works, start=1)}
+    doc = _read_document(source)
+    pool = CardPool.from_document(doc, strict_tiers=False)
+    works = work_information(doc)
+    columns = doc["cards"]
+    work_titles = {index: card.work for index, card in zip(columns["work"], pool)}
+    records = load_records(records_path) if records_path is not None else None
+    raw_scores, strict_scores = repeat(None), repeat(None)
+    if records is not None:
+        totals = attribute_sums(columns["id"], records)
+        tiers = columns["tier"]
+        raw_scores = banded_scores(tiers, totals)
+        strict_scores = banded_scores(_strict_membership(tiers), totals)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation closes the race between the existence check and the import.
     with destination.open("xb"):
@@ -78,15 +115,22 @@ def import_catalog(source: Path, destination: Path) -> int:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.executescript(_SCHEMA)
             conn.executemany(
-                "INSERT INTO works VALUES (?, ?, ?)",
-                ((work_id, title, _folded(title)) for title, work_id in work_ids.items()),
+                "INSERT INTO works VALUES (?, ?, ?, ?, ?, ?)",
+                ((index, title, _folded(title), works[index].size, works[index].year, works[index].media)
+                 for index, title in work_titles.items()),
             )
             conn.executemany(
-                "INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                ((pos, card.id, TIERS.index(card.tier), card.name, card.ja,
-                  work_ids[card.work], _folded(card.name), _folded(card.ja))
-                 for pos, card in enumerate(pool, start=1)),
+                "INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ((pos, card.id, TIERS.index(card.tier), card.name, card.ja, work_id,
+                  _folded(card.name), _folded(card.ja), work_rank, gender, raw_score, strict_score)
+                 for pos, (card, (work_id, work_rank, gender), raw_score, strict_score)
+                 in enumerate(zip(pool, work_positions(doc), raw_scores, strict_scores), 1)),
             )
+            if records is not None:
+                conn.executemany(
+                    "INSERT INTO records VALUES (?, ?)",
+                    ((cid, row.encode()) for cid, row in records.items() if pool.get(cid) is not None),
+                )
             conn.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
             conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     except BaseException:
@@ -114,9 +158,12 @@ class SQLiteCardPool:
         with self._connect() as conn:
             app_id, = conn.execute("PRAGMA application_id").fetchone()
             version, = conn.execute("PRAGMA user_version").fetchone()
-            if app_id != _APPLICATION_ID or version != _SCHEMA_VERSION:
+            if app_id != _APPLICATION_ID or version not in (1, _SCHEMA_VERSION):
                 raise PoolFormatError("not a supported SQLite card catalog; import from cards.json")
+            self._schema_version = version
             conn.execute(f"{_SELECT} LIMIT 0")
+            if version == 2:
+                conn.execute(f"{_PROFILE_SELECT} LIMIT 0")
             counts = conn.execute(
                 "SELECT tier, COUNT(*) FROM cards GROUP BY tier ORDER BY tier"
             ).fetchall()
@@ -154,6 +201,22 @@ class SQLiteCardPool:
             row = conn.execute(f"{_SELECT} WHERE c.id = ?", (card_id,)).fetchone()
         return self._card(row) if row else None
 
+    def profile_for(self, card: Card) -> CardProfile:
+        if not 0 < card.id <= _MAX_CARD_ID:
+            return CardProfile()
+        with self._connect() as conn:
+            if self._schema_version == 1:
+                row = conn.execute("SELECT pos FROM cards WHERE id = ?", (card.id,)).fetchone()
+                return CardProfile(rank=row[0] if row else None)
+            row = conn.execute(f"{_PROFILE_SELECT} WHERE c.id = ?", (card.id,)).fetchone()
+        if row is None:
+            return CardProfile()
+        pos, work_rank, work_count, year, media, gender, raw_score, strict_score, payload = row
+        score = strict_score if self._strict else raw_score
+        record = AuthoredRecord.decode(payload) if payload is not None else None
+        return build_profile(card.id, card.tier, pos, len(self), work_rank, WorkInfo(work_count, year, media),
+                             gender, score, record)
+
     def draw_basic(self, first_draw: bool = False, *, rng: Random = _RNG) -> tuple[Card, ...]:
         tier = _basic_tier(first_draw, rng)
         offset = rng.choice(range(self._counts[tier]))
@@ -183,7 +246,9 @@ class SQLiteCardPool:
             return tuple(self._card(row) for row in rows)
 
 
-def load_catalog(path: Path, *, strict_tiers: bool = True) -> CardPool | SQLiteCardPool:
+def load_catalog(
+    path: Path, *, strict_tiers: bool = True, with_profiles: bool = False, records_path: Path | None = None,
+) -> CardPool | SQLiteCardPool:
     if path.suffix.lower() in _SQLITE_SUFFIXES:
         return SQLiteCardPool(path, strict_tiers=strict_tiers)
-    return CardPool.load(path, strict_tiers=strict_tiers)
+    return CardPool.load(path, strict_tiers=strict_tiers, with_profiles=with_profiles, records_path=records_path)

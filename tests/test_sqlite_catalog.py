@@ -6,6 +6,7 @@ from random import Random
 import pytest
 
 from hvv_acgn_catalog import CardPool, PoolFormatError, SQLiteCardPool, import_catalog, load_catalog
+from hvv_acgn_catalog.profile import CardProfile, ProfileFormatError, RadarValue, Talent
 from hvv_acgn_catalog.sqlite_catalog import _read_only_uri
 
 
@@ -89,3 +90,67 @@ def test_catalog_rejects_missing_and_unrelated_database(tmp_path):
         conn.close()
     with pytest.raises(PoolFormatError, match="not a supported SQLite card catalog"):
         load_catalog(path)
+
+
+@pytest.mark.parametrize("strict", (True, False))
+def test_card_face_data_survives_offline_import(card_document, tmp_path, strict):
+    card_document["media"] = {"3": "音乐", "2": "动画"}
+    card_document["cards"]["gender"] = ["F", "", "M", "", "", "", ""]
+    # Work titles are not unique identifiers: keep ranks and years per original entry.
+    card_document["works"][1][1] = card_document["works"][0][1]
+    source, records, target = (tmp_path / name for name in ("cards.json", "sr.json", "catalog.db"))
+    _write_fixture(source, card_document)
+    _write_fixture(records, {
+        "attributes": ["战力", "智力", "魅力", "羁绊", "幸运"],
+        "talents": ["测试一", "测试二"],
+        "cards": {"101": [[20, 70, 120, 92, 40], [1, 0], "测试愿望"]},
+    })
+    import_catalog(source, target, records_path=records)
+    memory = load_catalog(source, strict_tiers=strict, with_profiles=True, records_path=records)
+    source.unlink()
+    records.unlink()
+    catalog = load_catalog(target, strict_tiers=strict)
+    for card in memory:
+        assert catalog.profile_for(catalog.get(card.id)) == memory.profile_for(card)
+    profile = catalog.profile_for(catalog.get(101))
+    assert (profile.rank, profile.work_rank, profile.work_count, profile.year, profile.media, profile.gender) == (
+        1, 1, 2, 2007, "音乐", "女",
+    )
+    assert profile.radar == (RadarValue(20), RadarValue(70), RadarValue(92), RadarValue(100, "R"),
+                             RadarValue(40), RadarValue(120, "SR"))
+    assert profile.wish == "测试愿望"
+    expected_talents = (Talent("测试二", "UR"), Talent("测试一", "SSR")) if strict else (
+        Talent("测试二", "R"), Talent("测试一", "R"),
+    )
+    assert profile.talents == expected_talents
+    assert (catalog.profile_for(catalog.get(103)).year, catalog.profile_for(catalog.get(103)).work_count) == (2026, 5)
+
+
+def test_legacy_sqlite_catalog_can_still_supply_basic_face(cards_path, tmp_path):
+    current = tmp_path / "current.db"
+    legacy = tmp_path / "legacy.db"
+    import_catalog(cards_path, current)
+    conn = sqlite3.connect(legacy)
+    try:
+        conn.execute("ATTACH DATABASE ? AS current", (str(current),))
+        conn.executescript("""
+            CREATE TABLE works AS SELECT id, title, folded_title FROM current.works;
+            CREATE TABLE cards AS SELECT pos, id, tier, name, ja, work_id, folded_name, folded_ja FROM current.cards;
+            PRAGMA application_id = 0x48565641;
+            PRAGMA user_version = 1;
+        """)
+    finally:
+        conn.close()
+    catalog = load_catalog(legacy)
+    card = catalog.get(101)
+    assert card.tier == "UR"
+    assert catalog.profile_for(card) == CardProfile(rank=1)
+
+
+def test_invalid_optional_records_do_not_create_output(cards_path, tmp_path):
+    records = tmp_path / "sr.json"
+    records.write_text("{}", encoding="utf-8")
+    out = tmp_path / "target.db"
+    with pytest.raises(ProfileFormatError):
+        import_catalog(cards_path, out, records_path=records)
+    assert not out.exists()
