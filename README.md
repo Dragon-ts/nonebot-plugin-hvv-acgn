@@ -34,7 +34,6 @@ Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/BInBilibili/hvv-ACGN10
 | `.env` 配置项 | 默认值 | 用途 |
 |---|---|---|
 | `HVV_ACGN_CARDS_PATH` | `data/hvv_acgn/cards.json` | 原版列式卡池 JSON，或由下方命令生成的 SQLite 卡池；可用绝对路径 |
-| `HVV_ACGN_DB_PATH` | LocalStore 的插件数据目录下的 `game.sqlite3` | 可覆盖 SQLite 存档位置，例如指向旧版存档 |
 | `HVV_ACGN_STRICT_TIERS` | `true` | 如当前网页版，按人气分配档位但保留各档人数；设 `false` 使用文件原档位 |
 | `HVV_ACGN_ART_DIR` | 未配置（只发文字） | 本地立绘目录，通常指向上游项目的 `assets` |
 | `HVV_ACGN_FONT_PATH` | 自动找系统中日韩字体 | 可指定本地 `.ttf`、`.ttc` 或 `.otf` 字体 |
@@ -43,12 +42,18 @@ Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/BInBilibili/hvv-ACGN10
 
 相对路径基于机器人进程的工作目录。第一次使用游戏指令时加载卡池、创建存档；更新文件或配置后重启机器人。玩家按「适配器 + 用户 ID」区分，同一 QQ 号可跨群使用；不和网页存档互通。
 
+### 存档与命令迁移
+
+**0.3.5 升级说明**：默认玩家存档仍为 LocalStore 插件数据目录的 `game.sqlite3`，默认用户无需迁移。原来设置了 `HVV_ACGN_DB_PATH` 的用户，请先停机并备份存档（包括存在的 `-wal`、`-shm` 文件），将存档及配套文件按 `game.sqlite3`、`game.sqlite3-wal`、`game.sqlite3-shm` 命名放入空的目标目录，移除旧配置。可在 `.env` 指定该插件的目录，例如 `LOCALSTORE_PLUGIN_DATA_DIR={"nonebot_plugin_hvv_acgn":"D:/hvv/save"}`。不要覆盖已有存档。卡池、立绘等输入文件路径不受影响。
+
+离线工具已从 `hvv_acgn_catalog` 移到 `nonebot_plugin_hvv_acgn.catalog`，仍可独立运行，不需要初始化机器人。
+
 ### 可选：把卡池导入 SQLite
 
 在安装了插件的 Python 环境中运行（输出文件必须不存在）：
 
 ```bash
-python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards.sqlite3
+python -m nonebot_plugin_hvv_acgn.catalog data/hvv_acgn/cards.json data/hvv_acgn/cards.sqlite3
 ```
 
 修改机器人的 `.env` 并重启：
@@ -88,7 +93,7 @@ HVV_ACGN_SUMMARY_DIR=D:/hvv-ACGN100b/data/summary
 JSON 卡池（已开启卡图）和由 0.3.4 起重新导入的 SQLite 卡池，即使没有 `sr.json` 也能按普通角色属性规则计算六维和评分。没有该文件时，无法还原其中单独设定的属性、愿望或天赋，数值可能与网页不同。要保留原作设定，可用 `--records` 导入一个新 SQLite 文件，再将 `HVV_ACGN_CARDS_PATH` 指向它：
 
 ```bash
-python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlite3 --records path/to/sr.json
+python -m nonebot_plugin_hvv_acgn.catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlite3 --records path/to/sr.json
 ```
 
 新库运行时不需要原始 JSON 或 `sr.json`。简介分片与卡池独立，只有配置了本地目录才读取，不随插件分发，请只使用有权读取和发送的资料。
@@ -102,10 +107,10 @@ python -m hvv_acgn_catalog data/hvv_acgn/cards.json data/hvv_acgn/cards-v2.sqlit
 ```bash
 python -m pip install -U 'nonebot-plugin-hvv-acgn[images,template]>=0.3.3'
 python -m playwright install chromium
-python -m hvv_acgn_catalog.prepare_ur
+python -m nonebot_plugin_hvv_acgn.catalog.prepare_ur
 ```
 
-如果已经装了 Chromium、Chrome 或 Edge，可跳过浏览器安装，用 `python -m hvv_acgn_catalog.prepare_ur --browser "浏览器可执行文件路径"`。若公开镜像加载超时，可启动有权使用的本地离线网页版，再加 `--site http://127.0.0.1:8787/`（端口按实际修改）。工具使用隔离的临时浏览器会话，不读取或改动日常浏览器存档；只把 4 张空白层和布局保存到本地，不保存角色立绘或字体。
+如果已经装了 Chromium、Chrome 或 Edge，可跳过浏览器安装，用 `python -m nonebot_plugin_hvv_acgn.catalog.prepare_ur --browser "浏览器可执行文件路径"`。若公开镜像加载超时，可启动有权使用的本地离线网页版，再加 `--site http://127.0.0.1:8787/`（端口按实际修改）。工具使用隔离的临时浏览器会话，不读取或改动日常浏览器存档；只把 4 张空白层和布局保存到本地，不保存角色立绘或字体。
 
 在机器人的 `.env` 加上下面一行并重启。若用 `--output` 另选目录，这里也要填相同目录：
 
@@ -121,9 +126,9 @@ Chromium 只在准备模板时使用；开包只用本地的 Pillow、模板、�
 
 ```bash
 # 按角色 ID 下载；--ur-bgm 也尝试下载这些 ID 的 UR 备用立绘
-python -m hvv_acgn_catalog.download_art --ur-bgm 10452 273
+python -m nonebot_plugin_hvv_acgn.catalog.download_art --ur-bgm 10452 273
 # 或从本地 JSON/SQLite 卡池按人气选取 10 张 UR
-python -m hvv_acgn_catalog.download_art --catalog data/hvv_acgn/cards.sqlite3 --tier UR --limit 10 --ur-bgm
+python -m nonebot_plugin_hvv_acgn.catalog.download_art --catalog data/hvv_acgn/cards.sqlite3 --tier UR --limit 10 --ur-bgm
 ```
 
 - 默认保存到 `data/hvv_acgn/assets/`，可用 `--output` 修改。然后在机器人 `.env` 设置 `HVV_ACGN_ART_DIR=data/hvv_acgn/assets`（或填写自定义目录），并重启机器人。

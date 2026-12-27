@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from hvv_acgn_catalog import prepare_ur
+from nonebot_plugin_hvv_acgn.catalog import prepare_ur
 
 
 def test_existing_template_directory_is_never_replaced(tmp_path, monkeypatch, capsys):

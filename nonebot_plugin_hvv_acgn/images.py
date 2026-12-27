@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING
 
 from nonebot import logger
 
-from hvv_acgn_catalog import Card
-from hvv_acgn_catalog.profile import CardProfile
-from hvv_acgn_catalog.summaries import LocalSummaries
-from hvv_acgn_catalog.ur_layout import SIZE as _UR_SIZE
+from .catalog import Card
+from .catalog.profile import CardProfile
+from .catalog.summaries import LocalSummaries
+from .catalog.ur_layout import SIZE as _UR_SIZE
 
 if TYPE_CHECKING:
     from .render_ur import URTemplate

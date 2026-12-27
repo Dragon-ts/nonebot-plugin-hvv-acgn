@@ -6,9 +6,9 @@ from zlib import crc32
 
 import pytest
 
-from hvv_acgn_catalog import Card
-from hvv_acgn_catalog.profile import CardProfile, RadarValue, Talent
-from hvv_acgn_catalog.ur_layout import SIZE, parse_layout
+from nonebot_plugin_hvv_acgn.catalog import Card
+from nonebot_plugin_hvv_acgn.catalog.profile import CardProfile, RadarValue, Talent
+from nonebot_plugin_hvv_acgn.catalog.ur_layout import SIZE, parse_layout
 from nonebot_plugin_hvv_acgn import images
 
 

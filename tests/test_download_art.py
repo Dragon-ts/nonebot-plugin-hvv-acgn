@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from hvv_acgn_catalog import download_art, import_catalog, load_catalog
+from nonebot_plugin_hvv_acgn.catalog import download_art, import_catalog, load_catalog
 
 _BASE = "https://binbilibili.github.io/hvv-ACGN100b/assets"
 # Synthetic 1x1 black pixel, generated with Pillow; no source artwork is bundled.

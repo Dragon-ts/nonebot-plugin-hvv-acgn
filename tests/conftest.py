@@ -50,7 +50,7 @@ def local_font():
 @pytest.fixture
 def ur_template_dir(tmp_path):
     image = pytest.importorskip("PIL.Image")
-    from hvv_acgn_catalog.ur_layout import LAYERS, RUNS, SIZE
+    from nonebot_plugin_hvv_acgn.catalog.ur_layout import LAYERS, RUNS, SIZE
 
     folder = tmp_path / "ur-template"
     folder.mkdir()

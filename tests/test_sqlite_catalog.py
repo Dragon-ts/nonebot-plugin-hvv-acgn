@@ -5,9 +5,9 @@ from random import Random
 
 import pytest
 
-from hvv_acgn_catalog import CardPool, PoolFormatError, SQLiteCardPool, import_catalog, load_catalog
-from hvv_acgn_catalog.profile import CardProfile, ProfileFormatError, RadarValue, Talent
-from hvv_acgn_catalog.sqlite_catalog import _read_only_uri
+from nonebot_plugin_hvv_acgn.catalog import CardPool, PoolFormatError, SQLiteCardPool, import_catalog, load_catalog
+from nonebot_plugin_hvv_acgn.catalog.profile import CardProfile, ProfileFormatError, RadarValue, Talent
+from nonebot_plugin_hvv_acgn.catalog.sqlite_catalog import _read_only_uri
 
 
 def test_read_only_uri_encodes_unc_as_a_path():

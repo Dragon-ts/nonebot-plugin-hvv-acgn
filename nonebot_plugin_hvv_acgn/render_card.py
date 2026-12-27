@@ -12,8 +12,8 @@ from unicodedata import category
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from hvv_acgn_catalog import Card
-from hvv_acgn_catalog.profile import CardProfile
+from .catalog import Card
+from .catalog.profile import CardProfile
 
 __all__ = ["resolve_fonts", "render_card"]
 

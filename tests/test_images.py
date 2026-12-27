@@ -3,8 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from hvv_acgn_catalog import Card
-from hvv_acgn_catalog.profile import TIERS, CardProfile, RadarValue, Talent
+from nonebot_plugin_hvv_acgn.catalog import Card
+from nonebot_plugin_hvv_acgn.catalog.profile import TIERS, CardProfile, RadarValue, Talent
 from nonebot_plugin_hvv_acgn import images
 
 

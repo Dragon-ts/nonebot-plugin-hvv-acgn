@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.3.5
+
+- 玩家数据库与图片缓存路径改为模块级获取。移除 `HVV_ACGN_DB_PATH`，原先自定义存档的用户请先按 README 迁移到 LocalStore。
+- 卡池工具移入 `nonebot_plugin_hvv_acgn.catalog`，离线命令无需启动 NoneBot。旧命令中的 `hvv_acgn_catalog` 请替换为新路径。
+
 ## 0.3.4
 
 - 五个档位统一展示总评分、六维、排名、年份和天赋栏；暂无资料时明确显示「未详」或「无」。

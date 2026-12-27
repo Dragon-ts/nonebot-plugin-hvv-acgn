@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from hvv_acgn_catalog import summaries
-from hvv_acgn_catalog.summaries import LocalSummaries
+from nonebot_plugin_hvv_acgn.catalog import summaries
+from nonebot_plugin_hvv_acgn.catalog.summaries import LocalSummaries
 
 
 def _write_json(path, document):

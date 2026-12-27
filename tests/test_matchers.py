@@ -12,9 +12,9 @@ from nonebot.adapters.onebot.v11 import Adapter, Bot, GroupMessageEvent, Message
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 from nonebot.message import handle_event
 
-from hvv_acgn_catalog import CardPool, import_catalog
+from nonebot_plugin_hvv_acgn.catalog import CardPool, import_catalog
 
-import nonebot_plugin_hvv_acgn as plugin
+from nonebot_plugin_hvv_acgn import _plugin as plugin
 
 
 class CaptureBot(Bot):
@@ -50,13 +50,13 @@ def configure(tmp_path, monkeypatch):
     def apply(cards_path, *, art_dir=None, font_path=None, records_path=None, ur_template_dir=None, summary_dir=None):
         config = nonebot.get_driver().config
         monkeypatch.setattr(config, "hvv_acgn_cards_path", cards_path, raising=False)
-        monkeypatch.setattr(config, "hvv_acgn_db_path", tmp_path / "bot.sqlite3", raising=False)
+        monkeypatch.setattr(plugin, "_DB_PATH", tmp_path / "bot.sqlite3")
         monkeypatch.setattr(config, "hvv_acgn_art_dir", art_dir, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_font_path", font_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_records_path", records_path, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_ur_template_dir", ur_template_dir, raising=False)
         monkeypatch.setattr(config, "hvv_acgn_summary_dir", summary_dir, raising=False)
-        monkeypatch.setattr(plugin.localstore, "BASE_CACHE_DIR", tmp_path / "cache")
+        monkeypatch.setattr(plugin, "_CACHE_DIR", tmp_path / "cache" / "card-images")
         monkeypatch.setattr(plugin, "_game", None)
     return apply
 
@@ -89,16 +89,19 @@ def test_onebot_commands_with_real_matchers(cards_path, configure, use_sqlite):
 
 
 def test_default_database_uses_localstore(cards_path, tmp_path, monkeypatch):
-    monkeypatch.setattr(plugin.localstore, "BASE_DATA_DIR", tmp_path)
+    assert plugin._DB_PATH.name == 'game.sqlite3'
+    assert plugin._DB_PATH.parent.name == 'nonebot_plugin_hvv_acgn'
+    monkeypatch.setattr(plugin, '_DB_PATH', tmp_path / 'nonebot_plugin_hvv_acgn' / 'game.sqlite3')
+    monkeypatch.setattr(plugin.localstore, 'get_plugin_data_file', lambda *_: pytest.fail('repeated lookup'))
     game = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path))
     assert game.store.path == tmp_path / "nonebot_plugin_hvv_acgn" / "game.sqlite3"
     assert game.store.path.is_file()
 
 
-def test_existing_save_survives_pool_format_switch(cards_path, tmp_path):
-    save = tmp_path / "game.sqlite3"
+def test_existing_save_survives_pool_format_switch(cards_path, tmp_path, monkeypatch):
+    monkeypatch.setattr(plugin, '_DB_PATH', tmp_path / 'game.sqlite3')
     player = ("OneBot V11", "1234")
-    before = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path, hvv_acgn_db_path=save))
+    before = plugin._load_game(plugin.Config(hvv_acgn_cards_path=cards_path))
     assert before.store.claim(player) == (10, 10)
     before.store.open_pack(player, before.pool.draw_basic)
     expected = plugin._binder_text(before, player, 1)
@@ -106,14 +109,14 @@ def test_existing_save_survives_pool_format_switch(cards_path, tmp_path):
     catalog = cards_path.with_suffix(".sqlite3")
     import_catalog(cards_path, catalog)
     original = catalog.read_bytes()
-    after = plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog, hvv_acgn_db_path=save))
+    after = plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog))
     assert after.store.collection_page(player, 1).packs == 9
     assert plugin._binder_text(after, player, 1) == expected
     assert catalog.read_bytes() == original
 
 
 @pytest.mark.parametrize("hardlink", (False, True))
-def test_cannot_point_save_at_catalog(cards_path, hardlink):
+def test_cannot_point_save_at_catalog(cards_path, hardlink, monkeypatch):
     catalog = cards_path.with_suffix(".sqlite3")
     import_catalog(cards_path, catalog)
     save = catalog
@@ -125,7 +128,8 @@ def test_cannot_point_save_at_catalog(cards_path, hardlink):
             pytest.skip("hard links are unavailable on this filesystem")
     before = catalog.read_bytes()
     with pytest.raises(plugin._PoolUnavailable, match="不能使用同一个文件"):
-        plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog, hvv_acgn_db_path=save))
+        monkeypatch.setattr(plugin, '_DB_PATH', save)
+        plugin._load_game(plugin.Config(hvv_acgn_cards_path=catalog))
     assert catalog.read_bytes() == before
 
 

@@ -11,9 +11,9 @@ from pathlib import Path
 from fontTools.ttLib import TTFont, TTLibError
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-from hvv_acgn_catalog import Card
-from hvv_acgn_catalog.profile import CardProfile
-from hvv_acgn_catalog.ur_layout import LAYERS, RUNS, SIZE, parse_layout
+from .catalog import Card
+from .catalog.profile import CardProfile
+from .catalog.ur_layout import LAYERS, RUNS, SIZE, parse_layout
 
 from .render_card import _AXES, _MAX_ART_PIXELS, _MAX_ART_SIDE, _card_note, _label, _number, _readings, _talents
 
